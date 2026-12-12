@@ -138,11 +138,12 @@ struct Scene {
         tex = renderer.CreateTextureArray(texture); handle = renderer.CreateMesh(mesh);
         character = renderer.CreateCharacterMesh(Character());
     }
-    FrameResult Draw(bool screenshot = false, bool empty = false) {
+    FrameResult Draw(bool screenshot = false, bool empty = false, bool hide_mesh = false) {
         const std::array draws{MeshDraw{handle, tex}};
         FrameInput frame; frame.frame_id = next_id++; frame.request_screenshot = screenshot;
         const std::array characters{CharacterDraw{character}, CharacterDraw{character}};
-        if (!empty) { frame.draws = draws; frame.characters = characters; }
+        if (!empty && !hide_mesh) frame.draws = draws;
+        if (!empty) frame.characters = characters;
         auto result = renderer.Render(frame);
         Require(result.frame_id == frame.frame_id && result.status == FrameStatus::Presented, "Draw not actually presented");
         return result;
@@ -172,8 +173,27 @@ struct Scene {
     }
 };
 
-void Run(Scene& s, Value& report) {
-    const auto baseline = s.Capture("baseline");
+// Replay identical visible geometry without mutating resources. TAA and the
+// lighting sample sequence require byte comparisons at matching frame indices.
+struct ReferenceFrames {
+    std::vector<std::uint8_t> initial;
+    std::array<std::vector<std::uint8_t>, 3> cleared, restored;
+};
+
+ReferenceFrames Reference(Scene& s) {
+    ReferenceFrames frames;
+    frames.initial = s.Capture("baseline");
+    for (int step = 0; step < 3; ++step) {
+        s.Draw();
+        s.DrainSlots();
+        frames.cleared[step] = s.Draw(true, step == 2, true).screenshot.value().pixels;
+        frames.restored[step] = s.Draw(true).screenshot.value().pixels;
+    }
+    return frames;
+}
+
+void Run(Scene& s, Value& report, const ReferenceFrames& reference) {
+    Require(s.Capture("initial") == reference.initial, "Initial native content changed");
 
         Value::Sequence events;
         for (int step = 0; step < 3; ++step) {
@@ -225,10 +245,11 @@ void Run(Scene& s, Value& report) {
             event["old_mesh_retired"] = true; event["deleted_texture_retired"] = step == 2;
             event["deleted_character_retired"] = step == 2;
             const auto cleared = s.Capture("after-"+std::to_string(step), step == 2);
-            Require(cleared != baseline, "Actual update/empty/destroy did not clear old image");
+            Require(cleared == reference.cleared[step] && cleared != reference.initial,
+                    "Actual update/empty/destroy did not clear old image");
             if (step == 2) { s.tex = s.renderer.CreateTextureArray(s.texture); s.handle = s.renderer.CreateMesh(s.mesh); s.character = s.renderer.CreateCharacterMesh(Scene::Character()); }
             else s.renderer.UpdateMesh(s.handle, s.mesh);
-            Require(s.Capture("restored-"+std::to_string(step)) == baseline, "Restored native content changed");
+            Require(s.Capture("restored-"+std::to_string(step)) == reference.restored[step], "Restored native content changed");
             events.push_back(std::move(event));
         }
         report["events"] = std::move(events);
@@ -248,7 +269,14 @@ int main(int argc, char** argv) {
     try {
         Platform::Runtime runtime;
         auto window = Window::Create(runtime,"Symocraft D3D12 lifetime/async",640,360,false,true,WindowMode::Native);
-        { Scene scene(*window, argv[2], output, report); Run(scene, report); }
+        ReferenceFrames reference;
+        {
+            Value control;
+            Scene scene(*window, argv[2], output, control);
+            reference = Reference(scene);
+            scene.Finish(control);
+        }
+        { Scene scene(*window, argv[2], output, report); Run(scene, report, reference); }
         window->Destroy(); window.reset(); runtime.Shutdown();
         report["success"] = true; code = 0;
     } catch (const std::exception& error) { report["harness_error"] = error.what(); std::cerr << error.what() << '\n'; }

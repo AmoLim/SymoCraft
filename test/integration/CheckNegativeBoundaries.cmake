@@ -111,6 +111,21 @@ foreach(case IN LISTS cases)
     check_source("${case}" "${root}" "${module}" "${path}" "${content}" "${accepted}")
 endforeach()
 
+set(root "${OUTPUT}/pipeline-private-include")
+file(MAKE_DIRECTORY "${root}/game/modules/renderer/src" "${root}/assets/pipelines/example")
+file(WRITE "${root}/assets/pipelines/example/pass.h" "#pragma once\n")
+check_source("pipeline-private-include" "${root}" renderer "${root}/game/modules/renderer/src/probe.cpp"
+    "#include \"../../../../assets/pipelines/example/pass.h\"\n" FALSE)
+
+set(root "${OUTPUT}/pipeline-source-owner")
+file(MAKE_DIRECTORY "${root}/game/app" "${root}/assets/pipelines/example")
+file(WRITE "${root}/assets/pipelines/example/pass.cpp" "int pass() { return 0; }\n")
+file(WRITE "${root}/game/app/CMakeLists.txt"
+    "add_library(host STATIC ../../assets/pipelines/example/pass.cpp)\nset_target_properties(host PROPERTIES LINKER_LANGUAGE CXX)\n")
+check_target("pipeline-source-owner" "${root}"
+    "cmake_minimum_required(VERSION 3.22)\nproject(PipelineOwner LANGUAGES NONE)\nset(SYMOCRAFT_REPOSITORY_ROOT \"${root}\")\nadd_subdirectory(game/app)\n"
+    FALSE "compiles a private pipeline asset")
+
 # Physics is a formal owner, separate from simulation's private implementation.
 function(physics_source_case case module path header accepted)
     set(root "${OUTPUT}/${case}")
@@ -155,7 +170,8 @@ foreach(case IN ITEMS physics-target-private-consumer physics-target-narrow-root
     physics-path-external-sdk physics-path-simulation-physics-include
     physics-link-direct-world physics-link-indirect-world physics-link-expression-world
     physics-link-native-library physics-source-wrong-owner physics-target-wrong-owner)
-    set(root "${OUTPUT}/${case}")
+    # Isolate formal module fixtures from earlier runs that generated simulation/physics sources.
+    set(root "${OUTPUT}/formal/${case}")
     set(physics "${root}/game/modules/physics")
     file(MAKE_DIRECTORY "${physics}/src" "${physics}/include/symocraft/physics"
         "${root}/game/modules/foundation/src" "${root}/game/modules/simulation/src"

@@ -1,6 +1,7 @@
 #include "world_render_cache.h"
 
 #include <symocraft/assets/image.h>
+#include <symocraft/world/constants.h>
 
 #include <bit>
 #include <iostream>
@@ -282,6 +283,88 @@ void StatisticsOverflow() {
     Check(empty.updated_meshes == 1 && empty.upload_bytes == maximum,
           "accepted empty updates do not fabricate bytes or overflow a full byte counter");
 }
+
+std::size_t adapted_records = 0;
+SymoCraft::MeshData CountAdaptedRecord(const World::VoxelWorld& world, const World::WorldMeshRecord& record) {
+    ++adapted_records;
+    return AppRendering::CopyMeshWithSubmergedFaces(world, record);
+}
+
+void CheckFace(const MeshPort& port, glm::ivec3 cell, int face, int layer, bool present) {
+    using namespace SymoCraft::BlockConstants;
+    std::size_t matches = 0;
+    constexpr std::array<int,6> order{0,1,2,0,2,3};
+    for (const auto& [handle, mesh] : port.meshes) {
+        (void)handle;
+        for (std::size_t i = 0; i < mesh.vertices.size(); i += 6) {
+            bool same = true;
+            for (std::size_t j = 0; j < order.size(); ++j) {
+                const auto corner = order[j];
+                if (mesh.vertices[i+j].pos_coord != cell + pos_coords[vertex_indices[4*face+corner]]) {
+                    same = false;
+                    break;
+                }
+            }
+            if (!same) continue;
+            ++matches;
+            if (!present) continue;
+            for (std::size_t j = 0; j < order.size(); ++j) {
+                const auto uv = tex_coords[order[j]];
+                const auto& vertex = mesh.vertices[i+j];
+                Check(vertex.normal == -1.0f && vertex.tex_coord == glm::vec3(uv.x, 1-uv.y, float(layer)),
+                      "water-contact face must retain its real material, top-left UVs and submerged marker");
+            }
+        }
+    }
+    Check(matches == (present ? 1u : 0u), "water contact must appear once and interior water faces never");
+}
+
+void SubmergedContacts(const std::filesystem::path& atlas_path) {
+    const auto bytes = SymoCraft::Assets::ReadBytes(atlas_path.parent_path().parent_path() / "configs/blockFormats.yaml");
+    const auto definition = World::BlockDefinition::FromConfig(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    auto world = World::VoxelWorld::Create(definition, {12, 2, false});
+    const auto water_id = world->FindBlockId("water_still").value();
+    const auto log_id = world->FindBlockId("oak_log").value();
+    // Find real generated water on a chunk boundary, with another water cell to the east.
+    glm::ivec3 water{0, SymoCraft::sea_level-1, -15};
+    while (water.z < 0 && (world->QueryBlock(water).block.block_id != water_id ||
+           world->QueryBlock(water + glm::ivec3{1,0,0}).block.block_id != water_id)) ++water.z;
+    Check(water.z < 0 && !world->QueryBlock(water).block.IsTransparent(), "expected a generated water column");
+    auto bed = water;
+    while (world->QueryBlock(bed).block.block_id == water_id) --bed.y;
+    const auto bed_rule = world->DescribeBlock(world->QueryBlock(bed).block.block_id).value();
+    const auto shore = water - glm::ivec3{1,0,0}, shelf = water + glm::ivec3{0,1,0};
+    Check(world->TryEdit({World::EditOperation::Set, shore, log_id}).status == World::EditStatus::Changed &&
+          world->TryEdit({World::EditOperation::Set, shelf, log_id}).status == World::EditStatus::Changed,
+          "water fixture installs a neighbouring bank and an overhang");
+    world->RebuildDirtyMeshes();
+    const auto initial_digest = world->Digest();
+    MeshPort port;
+    AppRendering::WorldRenderCache cache{port, CountAdaptedRecord};
+    const auto initial = cache.Synchronize(*world);
+    Check(initial.created_meshes > 0 && world->Digest() == initial_digest, "adaptation preserves actual World data");
+    const auto log_rule = world->DescribeBlock(log_id).value();
+    CheckFace(port, bed, 4, bed_rule.m_top_texture, true);
+    CheckFace(port, shore, 0, log_rule.m_side_texture, true);
+    CheckFace(port, shelf, 5, log_rule.m_bottom_texture, true);
+    const auto calls = adapted_records;
+    Check(cache.Synchronize(*world).upload_bytes == 0 && adapted_records == calls,
+          "idle revision performs no terrain adaptation");
+
+    // An edit to the same water ID applies its declared transparency. The World
+    // now publishes those solid faces, so the adapter only marks their existing quads.
+    Check(world->TryEdit({World::EditOperation::Set, water, water_id}).status == World::EditStatus::Changed,
+          "replace the generated solid-occluding water with its editable form");
+    Check(cache.Synchronize(*world).upload_bytes == 0 && adapted_records == calls,
+          "unpublished edits do not contaminate the accepted mesh");
+    world->RebuildDirtyMeshes();
+    Check(cache.Synchronize(*world).updated_meshes == 2 && adapted_records == calls+2,
+          "only the two published chunks sharing the boundary are rescanned");
+    CheckFace(port, shore, 0, log_rule.m_side_texture, true);
+    CheckFace(port, shelf, 5, log_rule.m_bottom_texture, true);
+    CheckFace(port, water + glm::ivec3{1,0,0}, 2, 0, false);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -291,6 +374,7 @@ int main(int argc, char** argv) {
         BorrowLifetime();
         DrawAssembly();
         RealWorldAcceptance(argv[1]);
+        SubmergedContacts(argv[1]);
         StatisticsOverflow();
         std::cout << "Application World render cache: " << checks << " CPU checks passed.\n";
         return 0;

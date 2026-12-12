@@ -6,6 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
+from pipeline_assets import pipeline_payload
 from verification_common import (archive_destination, capture, copy_evidence, identity, load_json,
                                  new_directory, require, sha256, utc_now, workspace_path, write_json)
 
@@ -37,7 +38,7 @@ def main():
                   "game/modules/renderer/symocraft_renderer.lib",
                   "game/modules/renderer/symocraft_renderer_d3d12.lib",
                   "game/modules/platform/symocraft_platform.lib")],
-              "shaders": [identity(p) for p in sorted(shaders.glob("*.dxil"))],
+              "shaders": [identity(shaders / name) for name in pipeline_payload(shaders)],
               "spontaneous_hardware_device_loss": False, "real_native_submission_failure": False,
               "real_memory_exhaustion": False, "public_wrapper_or_gameplay_acceptance": False,
               "r2_complete": False, "r3_acceptance": False, "cases": []}

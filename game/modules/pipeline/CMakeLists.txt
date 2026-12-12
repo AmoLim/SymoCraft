@@ -1,0 +1,5 @@
+add_library(symocraft_pipeline_contract STATIC src/description.cpp)
+target_include_directories(symocraft_pipeline_contract PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(symocraft_pipeline_contract PUBLIC cxx_std_20)
+target_compile_options(symocraft_pipeline_contract PRIVATE /W4 /utf-8)
+set_target_properties(symocraft_pipeline_contract PROPERTIES CXX_EXTENSIONS OFF)

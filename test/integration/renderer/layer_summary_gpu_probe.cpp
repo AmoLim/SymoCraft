@@ -1,3 +1,5 @@
+#include "scene_pass_count.h"
+#include "texture_fixture_lighting.h"
 #include <symocraft/assets/image.h>
 #include <symocraft/platform/window.h>
 #include <symocraft/renderer/renderer.h>
@@ -67,6 +69,7 @@ void CheckImage(const Screenshot& image, unsigned layer, bool srgb) {
     }
 }
 void Run(Backend backend, const std::filesystem::path& shaders, const std::filesystem::path& output) {
+    const auto passes = backend == Backend::D3D12 ? Test::ReadPassCounts(shaders) : Test::PassCounts{};
     OwnedWindow owner(backend);
     RendererConfig config; config.backend = backend; config.shader_asset_root = shaders;
     config.requested_samples = 4; config.enable_validation = true; config.vsync = false;
@@ -85,12 +88,13 @@ void Run(Backend backend, const std::filesystem::path& shaders, const std::files
     const auto srgb = renderer.CreateTextureArray(Atlas(ColorSpace::SRGB));
     std::array<MeshDraw, 1> draws{{{mesh, linear}}};
     FrameInput frame; frame.camera.position = {0, 0, 4}; frame.draws = draws;
+    if (backend == Backend::D3D12) frame.pipeline_constants = Test::TextureFixtureLighting(shaders);
     unsigned captures = 0;
     auto render = [&](const char* name, unsigned layer, bool decode) {
         owner.window->PollInt(); ++frame.frame_id; frame.request_screenshot = true;
         const auto result = renderer.Render(frame);
-        Require(result.status == FrameStatus::Presented && result.screenshot && result.statistics.draw_calls == 1 &&
-            result.statistics.drawn_vertices == 12, "normal mesh did not draw/present/capture");
+        Require(result.status == FrameStatus::Presented && result.screenshot && result.statistics.draw_calls == passes.scene + passes.fullscreen &&
+            result.statistics.drawn_vertices == 12 * passes.scene + 3 * passes.fullscreen, "normal mesh did not draw/present/capture");
         CheckImage(*result.screenshot, layer, decode);
         Assets::WritePng(output / (std::string(name) + ".png"), 640, 480, 4, result.screenshot->pixels);
         ++captures;

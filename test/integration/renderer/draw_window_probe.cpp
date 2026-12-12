@@ -1,4 +1,6 @@
 #include "game_renderer.h"
+#include "scene_pass_count.h"
+#include "texture_fixture_lighting.h"
 #include "startup_options.h"
 #include <native_bridge.h>
 #include <symocraft/assets/asset_paths.h>
@@ -76,7 +78,16 @@ bool Near(Color a, Color b) { for (int c=0;c<3;++c) if (std::abs(a[c]-b[c])>2) r
 size_t Count(const Screenshot& image, Color color) {
     size_t count=0; for (unsigned y=0;y<image.extent.height;++y) for (unsigned x=0;x<image.extent.width;++x) count += Near(Pixel(image,x,y),color); return count;
 }
-void Nonblank(const Screenshot& image) { Check(Count(image,{135,206,235})+5000 < size_t(image.extent.width)*image.extent.height,"complete world screenshot is blank"); }
+void CheckWorldAgainstSky(const Screenshot& world, const Screenshot& sky) {
+    Check(world.extent.width == sky.extent.width && world.extent.height == sky.extent.height &&
+          world.pixels.size() == sky.pixels.size(), "world/sky reference extent mismatch");
+    size_t changed = 0;
+    for (size_t i = 0; i < world.pixels.size(); i += 4) {
+        if (!std::equal(world.pixels.begin() + i, world.pixels.begin() + i + 3, sky.pixels.begin() + i) &&
+            ++changed > 5000) return;
+    }
+    throw std::runtime_error("world geometry did not cover 5000 pixels of the same-view sky");
+}
 struct OwnedWindow {
     Platform::Runtime runtime;
     std::unique_ptr<Window> value;
@@ -116,10 +127,11 @@ TextureArrayData SolidAtlas() {
     TextureArrayData data; data.width=data.height=1; data.layers=4;
     data.pixels={230,20,40,0, 20,40,230,255, 20,220,50,255, 230,20,40,1}; return data;
 }
-void Drawing(Backend backend, unsigned samples, const std::filesystem::path& output, Value& report) {
+void Drawing(Backend backend, unsigned samples, const std::filesystem::path& output, Value& report,
+             const std::filesystem::path& shader_root) {
     OwnedWindow owner(backend,640,480); auto& window=*owner.value;
     RendererConfig config; config.backend=backend; config.requested_samples=samples; config.vsync=false; config.enable_validation=true;
-    config.shader_asset_root=Assets::Resolve(backend==Backend::Vulkan ? "shaders/vulkan" : "shaders/d3d12");
+    config.shader_asset_root = shader_root.empty() ? Assets::Resolve(backend==Backend::Vulkan ? "shaders/vulkan" : "shaders/d3d12") : shader_root;
     Renderer renderer(window,config); const auto info=renderer.GetInfo();
     Check(info.backend==backend && info.actual_samples==samples && info.validation_enabled && info.device_name.find("RTX 5070 Ti")!=std::string::npos,"actual backend/device/samples/validation mismatch");
     Check(info.actual_present_mode==PresentMode::Immediate,"VSync-off is not actual Immediate");
@@ -129,6 +141,7 @@ void Drawing(Backend backend, unsigned samples, const std::filesystem::path& out
     auto texture=[&](TextureArrayData data) { const auto h=renderer.CreateTextureArray(data); textures.push_back(h); data.pixels.clear(); return h; };
     const auto atlas=texture(SolidAtlas()); const auto back=make(Quad(0,1,1,2)), front=make(Quad(1,0));
     FrameInput input; input.camera.position={0,0,5}; std::uint64_t id=1;
+    if (backend == Backend::D3D12) input.pipeline_constants = Test::TextureFixtureLighting(config.shader_asset_root);
     std::vector<MeshDraw> draws;
     auto render=[&](const std::string& name) {
         window.PollInt(); input.frame_id=id++; input.draws=draws; input.request_screenshot=true;
@@ -221,6 +234,7 @@ Revisions RevisionsOf(const World::VoxelWorld& world) {
     Revisions result; world.VisitMeshes([&](const World::WorldMeshRecord& item) { result[{item.identity.chunk.x,item.identity.chunk.y}]=item.revision; }); return result;
 }
 void WorldWindow(Backend backend, unsigned samples, const std::filesystem::path& output, Value& report) {
+    const auto passes = backend == Backend::D3D12 ? Test::ReadPassCounts(Assets::Resolve("shaders/d3d12")) : Test::PassCounts{};
     OwnedWindow owner(backend,1920,1080); auto& window=*owner.value; const auto hwnd=Platform::NativeBridge::GetHandle(window);
     StartupOptions options; options.renderer=backend==Backend::Vulkan ? "vulkan" : "d3d12"; options.requested_samples=samples; options.enable_validation=true;
     Application::Detail::GameRenderer renderer(window,options);
@@ -238,20 +252,36 @@ void WorldWindow(Backend backend, unsigned samples, const std::filesystem::path&
         camera.GetCameraUp(), camera.GetFov(), 0.1f, 2000.0f}; };
     auto pose=[&](const TestScene::Pose& value) { camera.SetCameraPos(value.position); camera.SetYaw(value.yaw); camera.SetPitch(value.pitch); TransformSystem::Update(registry); };
     std::uint64_t id=1; unsigned capture_skips=0;
-    auto capture=[&](const std::string& name) {
+    auto read_world=[&](const Simulation::PlayerView& camera_view) {
         const auto deadline=Clock::now()+std::chrono::seconds(3);
         do {
-            window.PollInt(); const auto frame=renderer.Render(id++,view(),{},true).result;
+            window.PollInt(); auto frame=renderer.Render(id++,camera_view,{},true).result;
             if (frame.status==FrameStatus::Skipped) {
                 Check(frame.skip_reason==FrameSkipReason::ZeroExtent || frame.skip_reason==FrameSkipReason::Occluded,"unexpected capture skip");
                 report["capture_skips"]=++capture_skips; window.WaitEvents(.01); continue;
             }
-            Check(frame.screenshot.has_value() && frame.statistics.draw_calls==361,"complete world did not render all 361 accepted meshes");
+            Check(frame.screenshot.has_value() && frame.statistics.draw_calls == 361 * passes.scene + passes.fullscreen,
+                "complete world did not render all 361 accepted meshes in each scene pass");
             const auto& image=*frame.screenshot;
             Check(image.extent.width==unsigned(window.Width()) && image.extent.height==unsigned(window.Height()),"capture disagrees with real drawable pixels");
-            Nonblank(image); Save(report,output,name,image); return image;
+            return std::move(*frame.screenshot);
         } while (Clock::now()<deadline);
         throw std::runtime_error("world capture did not resume within three seconds");
+    };
+    auto capture=[&](const std::string& name) {
+        auto camera_view = view();
+        auto image = read_world(camera_view);
+        if (backend == Backend::D3D12) {
+            // Translation leaves the direction-based sky unchanged. Place the entire voxel world
+            // well outside this 2000-block frustum to capture the background at the same pixel centers.
+            camera_view.position.y += 100000.0f;
+            CheckWorldAgainstSky(image, read_world(camera_view));
+        } else {
+            Check(Count(image,{135,206,235}) + 5000 < size_t(image.extent.width)*image.extent.height,
+                  "complete world screenshot is blank");
+        }
+        Save(report,output,name,image);
+        return image;
     };
     std::map<std::string,Screenshot> original;
     for (const auto& p : TestScene::Checkpoints()) { pose(p); original[std::string(p.name)]=capture(std::string("initial-")+std::string(p.name)); }
@@ -319,7 +349,7 @@ void WorldWindow(Backend backend, unsigned samples, const std::filesystem::path&
 }
 }
 int main(int argc, char** argv) {
-    if (argc!=5) return 64;
+    if (argc != 5 && argc != 6) return 64;
     Value report; report["schema"]="symocraft.renderer-draw-window.v1"; report["success"]=false;
     const std::filesystem::path output=std::filesystem::absolute(argv[3]);
     if (std::filesystem::exists(output)) return 64;
@@ -330,7 +360,9 @@ int main(int argc, char** argv) {
         Check((backend_name=="vulkan" || backend_name=="d3d12") && (mode=="drawing" || mode=="world-window") && (samples==1 || samples==4),"invalid backend/mode/samples");
         const auto backend=backend_name=="vulkan" ? Backend::Vulkan : Backend::D3D12;
         report["backend"]=backend_name; report["mode"]=mode; report["samples"]=samples;
-        if (mode=="drawing") Drawing(backend,samples,output,report); else WorldWindow(backend,samples,output,report);
+        Check(argc == 5 || (mode == "drawing" && backend == Backend::D3D12), "Shader-root override only applies to D3D12 texture diagnostics");
+        if (mode == "drawing") Drawing(backend, samples, output, report, argc == 6 ? argv[5] : "");
+        else WorldWindow(backend, samples, output, report);
         report["success"]=true; code=0;
     } catch (const std::exception& error) { report["error"]=error.what(); std::cerr << "[probe] " << error.what() << '\n'; }
     std::ofstream file(output/"report.json"); Json(file,report); file << '\n';

@@ -29,6 +29,12 @@ struct PreparedFrame {
     std::optional<SelectionBox> selection;
     bool request_screenshot = false;
     Extent2D extent;
+    float animation_time_seconds = 0.0f;
+    std::optional<PipelineConstants> pipeline_constants;
+    // Scene visibility radius in blocks, distinct from the projection's far clip.
+    float render_distance_blocks = 160.0f;
+    // Normalized sky light reaching the camera's voxel.
+    float eye_sky_brightness = 1.0f;
     struct Character {
         BackendResourceId mesh;
         std::shared_ptr<const CharacterMeshData> data;

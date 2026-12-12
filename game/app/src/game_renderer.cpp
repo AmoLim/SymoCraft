@@ -1,9 +1,9 @@
 #include "game_renderer.h"
 #include "cleanup_sequence.h"
 #include "render_conversion.h"
+#include "renderer_setup.h"
 #include "startup_options.h"
 #include "world_render_cache.h"
-#include <symocraft/assets/asset_paths.h>
 #include <symocraft/assets/image.h>
 #include <symocraft/assets/character.h>
 #include <symocraft/platform/window.h>
@@ -71,44 +71,6 @@ WindowMode SelectWindowMode(const StartupOptions& options) {
         "requested renderer is not implemented or compiled into this game; no fallback");
 }
 
-bool CheckRendererAssets(const StartupOptions& options, std::ostream& errors) {
-    if (!options.world_summary) SelectWindowMode(options);
-#ifdef SYMOCRAFT_APP_OPENGL
-    if (!options.world_summary && options.renderer == "opengl") return Assets::CheckRequiredAssets(errors);
-#endif
-    std::vector<std::string> files{
-        "configs/blockFormats.yaml", "textures/texture_atlas.png",
-        "shaders/d3d12/blocks.vs.dxil", "shaders/d3d12/blocks.ps.dxil",
-        "shaders/d3d12/selection.vs.dxil", "shaders/d3d12/selection.ps.dxil"};
-    files.emplace_back("shaders/d3d12/character.vs.dxil");
-    files.emplace_back("shaders/d3d12/character.ps.dxil");
-    const bool vulkan = options.renderer == "vulkan";
-    const char* backend = options.world_summary ? "World summary" : vulkan ? "Vulkan" : "D3D12";
-    if (vulkan) {
-        files.resize(2);
-        for (const auto* shader : {"blocks.vs.spv", "blocks.ps.spv", "selection.vs.spv", "selection.ps.spv", "character.vs.spv", "character.ps.spv"})
-            files.emplace_back(std::string("shaders/vulkan/") + shader);
-    }
-    bool valid = true;
-    for (const auto& file : files) {
-        if (options.world_summary && std::string_view(file).starts_with("shaders/")) continue;
-        try {
-            const auto path = Assets::Resolve(file);
-            std::error_code error;
-            if (!std::filesystem::is_regular_file(path, error) ||
-                std::filesystem::file_size(path, error) == 0 || error) {
-                errors << backend
-                       << " missing, empty or inaccessible asset: " << path.string() << '\n';
-                valid = false;
-            }
-        } catch (const std::exception& error) {
-            errors << backend << " asset " << file << ": " << error.what() << '\n';
-            valid = false;
-        }
-    }
-    return valid;
-}
-
 struct GameRenderer::Impl {
     Window& window;
     std::unique_ptr<Rendering::Renderer> modern;
@@ -157,15 +119,9 @@ GameRenderer::GameRenderer(Window& window, const StartupOptions& options)
     SelectWindowMode(options);
     auto& state = *impl_;
     if (options.renderer == "d3d12" || options.renderer == "vulkan") {
-        Rendering::RendererConfig config;
-        config.backend = options.renderer == "vulkan" ? Rendering::Backend::Vulkan : Rendering::Backend::D3D12;
-        config.vsync = (!options.profile_scenario.empty()) ? options.vsync : true;
-        config.requested_samples = options.requested_samples;
-        config.enable_validation = options.enable_validation;
-        config.shader_asset_root = Assets::Resolve(options.renderer == "vulkan" ? "shaders/vulkan" : "shaders/d3d12");
-        state.modern = std::make_unique<Rendering::Renderer>(window, config);
+        state.modern = std::make_unique<Rendering::Renderer>(window, MakeRendererConfig(options));
         state.mesh_port.renderer = state.modern.get();
-        state.cache = std::make_unique<WorldRenderCache<ModernMeshPort>>(state.mesh_port);
+        state.cache = std::make_unique<WorldRenderCache<ModernMeshPort>>(state.mesh_port, SelectSceneMeshAdapter(options));
         state.extent = state.modern->GetInfo().framebuffer_extent;
         const auto info = state.modern->GetInfo();
         state.backend = info.backend;
@@ -222,7 +178,7 @@ std::uint16_t GameRenderer::LoadAtlas(const std::filesystem::path& path) {
     if (!Modern()) return Renderer::LoadTextureAtlas(path);
 #endif
     if (!state.atlas.IsNull()) throw std::logic_error("game atlas is already loaded");
-    const auto data = ToRendererAtlas(Assets::DecodeImage(path, false));
+    const auto data = ToRendererAtlas(Assets::DecodeImage(path, false), AtlasColorSpace(state.backend));
     state.atlas = state.modern->CreateTextureArray(data);
     return static_cast<std::uint16_t>(data.layers);
 }
@@ -364,7 +320,8 @@ void GameRenderer::Resize() {
     }
 }
 GameFrame GameRenderer::Render(std::uint64_t frame_id, const Simulation::PlayerView& camera,
-    std::optional<glm::vec3> selection, bool screenshot) {
+    std::optional<glm::vec3> selection, bool screenshot, float animation_time_seconds,
+    float render_distance_blocks, float eye_sky_brightness) {
     SYMOCRAFT_PROFILE_ZONE("renderer.frame_cpu");
     auto& state = *impl_;
     StopOnFailure guard{state.operations_allowed};
@@ -380,6 +337,9 @@ GameFrame GameRenderer::Render(std::uint64_t frame_id, const Simulation::PlayerV
         Rendering::FrameInput frame;
         frame.frame_id = frame_id;
         frame.camera = ToRendererCamera(camera);
+        frame.animation_time_seconds = animation_time_seconds;
+        frame.render_distance_blocks = render_distance_blocks;
+        frame.eye_sky_brightness = eye_sky_brightness;
         frame.draws = state.draws;
         auto characters = state.characters;
         if (state.overlay && !state.extent.IsSuspended()) {
@@ -447,7 +407,8 @@ GameFrame GameRenderer::Render(std::uint64_t frame_id, const Simulation::PlayerV
 #endif
 }
 void GameRenderer::Capture(std::uint64_t frame_id, const Simulation::PlayerView& camera,
-    std::optional<glm::vec3> selection, const std::filesystem::path& path) {
+    std::optional<glm::vec3> selection, const std::filesystem::path& path, float animation_time_seconds,
+    float render_distance_blocks, float eye_sky_brightness) {
 #ifdef SYMOCRAFT_APP_OPENGL
     if (!Modern()) {
         Renderer::SetSelection(selection);
@@ -457,7 +418,7 @@ void GameRenderer::Capture(std::uint64_t frame_id, const Simulation::PlayerView&
         return;
     }
 #endif
-    const auto frame = Render(frame_id, camera, selection, true);
+    const auto frame = Render(frame_id, camera, selection, true, animation_time_seconds, render_distance_blocks, eye_sky_brightness);
     if (!frame.result.screenshot) throw std::runtime_error("modern renderer diagnostic frame did not produce a screenshot");
     const auto& image = *frame.result.screenshot;
     constexpr auto encoder_limit = static_cast<std::uint32_t>(std::numeric_limits<int>::max());

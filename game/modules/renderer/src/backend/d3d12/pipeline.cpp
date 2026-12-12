@@ -5,6 +5,7 @@
 
 #include <dxgi.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -88,7 +89,9 @@ std::vector<std::uint8_t> ReadShader(const std::filesystem::path& path) {
     return bytes;
 }
 
-ComPtr<ID3D12RootSignature> CreateRootSignature(ID3D12Device* device) {
+ComPtr<ID3D12RootSignature> CreateRootSignature(ID3D12Device* device, Pipeline::Binding binding) {
+    const bool textured = Pipeline::UsesTextureArray(binding);
+    const auto auxiliary = Pipeline::SampledTarget(binding);
     D3D12_DESCRIPTOR_RANGE texture{};
     texture.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     texture.NumDescriptors = 1;
@@ -96,13 +99,44 @@ ComPtr<ID3D12RootSignature> CreateRootSignature(ID3D12Device* device) {
     texture.RegisterSpace = 0;
     texture.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
-    std::array<D3D12_ROOT_PARAMETER, 2> parameters{};
+    std::array<D3D12_ROOT_PARAMETER, 3> parameters{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[0].Constants = {0, 0, 16};
-    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    const bool temporal = Pipeline::UsesColorHistory(binding);
+    parameters[0].Constants = {0, 0, temporal ? 60u : 62u};
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable = {1, &texture};
     parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    auto aux_texture = texture;
+    aux_texture.BaseShaderRegister = auxiliary == Pipeline::Target::Aux2FloatDepth ? 2 : 1;
+    parameters[2] = parameters[1];
+    if (auxiliary) parameters[textured ? 2 : 1].DescriptorTable.pDescriptorRanges = &aux_texture;
+
+    auto snapshots = texture;
+    snapshots.BaseShaderRegister = 3;
+    snapshots.NumDescriptors = 4; // Previous scalar, two normalized depths, and pre-composite color.
+    const bool reads_snapshots = Pipeline::UsesFrameSnapshots(binding);
+    if (reads_snapshots) parameters[2].DescriptorTable.pDescriptorRanges = &snapshots;
+
+    if (temporal) {
+        snapshots.BaseShaderRegister = 4;
+        snapshots.NumDescriptors = 5; // Current depths, frame snapshot, postprocess color, color history.
+        parameters[1].DescriptorTable.pDescriptorRanges = &snapshots;
+        parameters[2] = {};
+        parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        parameters[2].Descriptor.ShaderRegister = 1;
+        parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
+
+    auto filter_range = texture;
+    if (Pipeline::UsesFilterInputs(binding)) {
+        // The three filter images are adjacent in the heap at t9, t10 and t11.
+        filter_range.BaseShaderRegister =
+            binding == Pipeline::Binding::ReducedColorA ? 10 : binding == Pipeline::Binding::ReducedColorB ? 11 : 9;
+        const bool display = binding == Pipeline::Binding::DisplayInputs;
+        filter_range.NumDescriptors = display ? 2 : 1;
+        parameters[1].DescriptorTable = {1, &filter_range};
+    }
 
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
@@ -119,10 +153,12 @@ ComPtr<ID3D12RootSignature> CreateRootSignature(ID3D12Device* device) {
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_ROOT_SIGNATURE_DESC descriptor{};
-    descriptor.NumParameters = static_cast<UINT>(parameters.size());
+    descriptor.NumParameters = 1u + static_cast<UINT>(textured) + static_cast<UINT>(auxiliary.has_value()) + static_cast<UINT>(reads_snapshots);
+    if (temporal) descriptor.NumParameters = binding == Pipeline::Binding::TemporalInputs ? 3u : 2u;
+    if (Pipeline::UsesFilterInputs(binding)) descriptor.NumParameters = 2;
     descriptor.pParameters = parameters.data();
-    descriptor.NumStaticSamplers = 1;
-    descriptor.pStaticSamplers = &sampler;
+    descriptor.NumStaticSamplers = textured ? 1 : 0;
+    descriptor.pStaticSamplers = textured ? &sampler : nullptr;
     descriptor.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
                        D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS |
                        D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS |
@@ -138,7 +174,7 @@ ComPtr<ID3D12RootSignature> CreateRootSignature(ID3D12Device* device) {
     CheckNative(device->CreateRootSignature(0, serialized->GetBufferPointer(),
                                            serialized->GetBufferSize(),
                                            IID_PPV_ARGS(&signature)),
-                device, "CreateRootSignature", "MVP b0, texture-array t0, point-wrap s0.");
+                device, "CreateRootSignature", "Vertex/pixel b0 and declared pixel resources.");
     return signature;
 }
 
@@ -187,21 +223,12 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC PipelineDescriptor(
 PipelineSet CreatePipelines(ID3D12Device* device,
                             const std::filesystem::path& shader_root,
                             DXGI_FORMAT color_format, DXGI_FORMAT depth_format,
-                            std::uint32_t sample_count) {
+                            std::uint32_t sample_count, std::string_view preset) {
     if (!device || sample_count == 0 || color_format == DXGI_FORMAT_UNKNOWN ||
         depth_format == DXGI_FORMAT_UNKNOWN) {
         throw RenderError(RenderErrorCategory::InvalidInput, "D3D12", "CreatePipelines",
                           "Device, formats, and a nonzero sample count are required");
     }
-    const auto blocks_vertex_path = shader_root / "blocks.vs.dxil";
-    const auto blocks_pixel_path = shader_root / "blocks.ps.dxil";
-    const auto selection_vertex_path = shader_root / "selection.vs.dxil";
-    const auto selection_pixel_path = shader_root / "selection.ps.dxil";
-    const auto blocks_vertex = ReadShader(blocks_vertex_path);
-    const auto blocks_pixel = ReadShader(blocks_pixel_path);
-    const auto selection_vertex = ReadShader(selection_vertex_path);
-    const auto selection_pixel = ReadShader(selection_pixel_path);
-
     static_assert(sizeof(BlockVertex3D) == 28);
     static_assert(offsetof(BlockVertex3D, pos_coord) == 0);
     static_assert(offsetof(BlockVertex3D, tex_coord) == 12);
@@ -222,37 +249,93 @@ PipelineSet CreatePipelines(ID3D12Device* device,
     }};
 
     PipelineSet pipelines;
-    pipelines.root_signature = CreateRootSignature(device);
-    auto descriptor = PipelineDescriptor(pipelines.root_signature.Get(), color_format,
-                                         depth_format, sample_count);
-    descriptor.VS = {blocks_vertex.data(), blocks_vertex.size()};
-    descriptor.PS = {blocks_pixel.data(), blocks_pixel.size()};
-    descriptor.InputLayout = {mesh_input.data(), static_cast<UINT>(mesh_input.size())};
-    CheckNative(device->CreateGraphicsPipelineState(&descriptor, IID_PPV_ARGS(&pipelines.mesh)),
-                device, "CreateGraphicsPipelineState(mesh)",
-                "VS: " + PathText(blocks_vertex_path) + "\nPS: " + PathText(blocks_pixel_path));
-
-    descriptor.VS = {selection_vertex.data(), selection_vertex.size()};
-    descriptor.PS = {selection_pixel.data(), selection_pixel.size()};
-    descriptor.InputLayout = {selection_input.data(), static_cast<UINT>(selection_input.size())};
-    descriptor.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
-    descriptor.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    CheckNative(device->CreateGraphicsPipelineState(&descriptor, IID_PPV_ARGS(&pipelines.selection)),
-                device, "CreateGraphicsPipelineState(selection)",
-                "VS: " + PathText(selection_vertex_path) + "\nPS: " + PathText(selection_pixel_path));
-    const auto character_vertex = ReadShader(shader_root / "character.vs.dxil");
-    const auto character_pixel = ReadShader(shader_root / "character.ps.dxil");
     constexpr std::array<D3D12_INPUT_ELEMENT_DESC, 3> character_input{{
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
     }};
-    descriptor = PipelineDescriptor(pipelines.root_signature.Get(), color_format, depth_format, sample_count);
-    descriptor.VS = {character_vertex.data(), character_vertex.size()};
-    descriptor.PS = {character_pixel.data(), character_pixel.size()};
-    descriptor.InputLayout = {character_input.data(), static_cast<UINT>(character_input.size())};
-    CheckNative(device->CreateGraphicsPipelineState(&descriptor, IID_PPV_ARGS(&pipelines.character)),
-        device, "CreateGraphicsPipelineState(character)", "Static character vertex color and lighting");
+    Pipeline::Description description;
+    try {
+        description = Pipeline::LoadDescription(shader_root);
+        pipelines.frame_constants = description.SelectConstants(preset);
+    } catch (const std::runtime_error& error) {
+        throw RenderError(RenderErrorCategory::AssetUnavailable, "D3D12", "LoadPipeline",
+                          error.what(), {}, PathText(shader_root));
+    }
+    pipelines.has_linear_scene = std::any_of(description.passes.begin(), description.passes.end(),
+        [](const auto& pass) { return pass.target == Pipeline::Target::LinearSceneDepth; });
+    if (pipelines.has_linear_scene && sample_count > 1) {
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS quality{DXGI_FORMAT_R16G16B16A16_FLOAT, sample_count,
+            D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0};
+        CheckNative(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality)),
+                    device, "CheckFeatureSupport", "Floating point color sample count");
+        if (!quality.NumQualityLevels)
+            throw RenderError(RenderErrorCategory::Unsupported, "D3D12", "CreatePipelines", "Requested sample count unavailable for floating point scene color");
+    }
+    pipelines.clear_color = description.clear_color;
+    pipelines.clear_depth = description.clear_depth;
+    pipelines.passes.reserve(description.passes.size());
+    std::array<ComPtr<ID3D12RootSignature>, static_cast<std::size_t>(Pipeline::Binding::DisplayInputs) + 1> signatures;
+    for (const auto& pass : description.passes) {
+        auto& signature = signatures.at(static_cast<std::size_t>(pass.binding));
+        if (!signature) signature = CreateRootSignature(device, pass.binding);
+        pipelines.has_aux_target |= pass.target == Pipeline::Target::AuxColorDepth;
+        pipelines.reads_aux_without_atlas |= !Pipeline::UsesTextureArray(pass.binding) && Pipeline::SampledTarget(pass.binding).has_value();
+        const bool history = pass.target == Pipeline::Target::History;
+        pipelines.has_history |= history;
+        const bool color_history = pass.target == Pipeline::Target::ColorHistory;
+        pipelines.has_color_history |= color_history;
+        const bool scalar = pass.target == Pipeline::Target::Aux2FloatDepth;
+        if (scalar) pipelines.aux2_extent = description.aux2_extent;
+        const bool linear = Pipeline::IsLinearTarget(pass.target) ||
+                            (pipelines.has_linear_scene && pass.target == Pipeline::Target::AuxColorDepth);
+        const bool filter_target = Pipeline::IsLinearTarget(pass.target) && pass.target != Pipeline::Target::LinearSceneDepth;
+        const auto pass_color = (scalar || history) ? DXGI_FORMAT_R32_FLOAT :
+                                (linear || color_history) ? DXGI_FORMAT_R16G16B16A16_FLOAT : color_format;
+        auto descriptor = PipelineDescriptor(signature.Get(), pass_color,
+            (history || color_history || filter_target) ? DXGI_FORMAT_UNKNOWN : depth_format,
+            (pass.target == Pipeline::Target::FrameColorDepth || pass.target == Pipeline::Target::LinearSceneDepth) ? sample_count : 1);
+        if (pass.depth == Pipeline::Depth::Disabled) {
+            descriptor.DepthStencilState.DepthEnable = FALSE;
+            descriptor.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        }
+        if (pass.blend != Pipeline::Blend::Opaque) {
+            auto& output = descriptor.BlendState.RenderTarget[0];
+            output.BlendEnable = TRUE;
+            output.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            output.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            const bool clear_alpha = pass.blend == Pipeline::Blend::AlphaOverClearAlpha;
+            output.SrcBlendAlpha = clear_alpha ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+            output.DestBlendAlpha = clear_alpha ? D3D12_BLEND_ZERO : D3D12_BLEND_INV_SRC_ALPHA;
+        }
+        switch (pass.cull) {
+        case Pipeline::Cull::Back:  descriptor.RasterizerState.CullMode = D3D12_CULL_MODE_BACK; break;
+        case Pipeline::Cull::Front: descriptor.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT; break;
+        case Pipeline::Cull::None:  descriptor.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; break;
+        }
+        const bool lines = pass.input == Pipeline::Input::SelectionLines;
+        if (lines) {
+            descriptor.InputLayout = {selection_input.data(), static_cast<UINT>(selection_input.size())};
+            descriptor.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+        } else if (pass.input == Pipeline::Input::CharacterMeshes) {
+            descriptor.InputLayout = {character_input.data(), static_cast<UINT>(character_input.size())};
+        } else if (pass.input == Pipeline::Input::SceneMeshes) {
+            descriptor.InputLayout = {mesh_input.data(), static_cast<UINT>(mesh_input.size())};
+        }
+        const auto vertex_path = shader_root / pass.vertex_shader;
+        const auto pixel_path = shader_root / pass.PixelShader(sample_count);
+        const auto vertex = ReadShader(vertex_path);
+        const auto pixel = ReadShader(pixel_path);
+        descriptor.VS = {vertex.data(), vertex.size()};
+        descriptor.PS = {pixel.data(), pixel.size()};
+        auto& native = pipelines.passes.emplace_back(DrawPass{pass.name, pass.input, pass.binding, pass.target,
+            pass.blend != Pipeline::Blend::Opaque, Pipeline::UsesFrameSnapshots(pass.binding) ? 2u : 0u, signature, {}});
+        CheckNative(device->CreateGraphicsPipelineState(&descriptor, IID_PPV_ARGS(&native.state)), device,
+                    pass.input == Pipeline::Input::CharacterMeshes ? "CreateGraphicsPipelineState(character)" :
+                    lines ? "CreateGraphicsPipelineState(selection)" : pass.input == Pipeline::Input::SceneMeshes ?
+                        "CreateGraphicsPipelineState(mesh)" : "CreateGraphicsPipelineState(fullscreen)",
+                    "Pass: " + pass.name + "\nVS: " + PathText(vertex_path) + "\nPS: " + PathText(pixel_path));
+    }
     return pipelines;
 }
 

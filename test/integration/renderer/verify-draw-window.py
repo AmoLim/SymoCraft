@@ -7,6 +7,8 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from raw_texture_pipeline import stage_raw_texture_pipeline
 from verification_common import (ROOT, capture, clean_environment, cli, evidence_sources, identity,
                                  load_json, new_directory, read_log, require, utc_now, workspace_path, write_json)
 
@@ -88,13 +90,16 @@ def main():
     build = workspace_path(args.build_directory, ROOT / "out")
     output = new_directory(workspace_path(args.output_directory, ROOT / "out"))
     exe = build / "bin/renderer_draw_window_probe.exe"
-    sources = lambda: evidence_sources([ROOT/p for p in ("game", "cmake", "assets/shaders/hlsl", "test/integration/renderer")], [ROOT/"CMakeLists.txt", ROOT/"test/integration/CMakeLists.txt"])
+    sources = lambda: evidence_sources([ROOT/p for p in ("game", "cmake", "assets/shaders/hlsl", "assets/pipelines/default", "test/integration/renderer")], [ROOT/"CMakeLists.txt", ROOT/"test/integration/CMakeLists.txt"])
     original = sources()
     write_json(output / "source-inputs.json", original)
     result = {"schema": "symocraft.r4.draw-window-run.v1", "started_utc": utc_now(), "status": "running",
               "formal_visual_or_performance_acceptance": False, "faults_injected": False, "human_gameplay": False,
               "input_identities": [identity(p) for p in (exe, build/"CMakeCache.txt", build/"build.ninja")], "cases": []}
     try:
+        raw = None
+        if "d3d12" in args.backends and "drawing" in args.modes:
+            raw, result["raw_texture_compiler"] = stage_raw_texture_pipeline(build, output / "raw-texture")
         for backend in args.backends:
             for mode in args.modes:
                 for samples in args.samples:
@@ -109,6 +114,8 @@ def main():
                         env.update(VK_INSTANCE_LAYERS="VK_LAYER_LUNARG_api_dump", VK_APIDUMP_DETAILED="false", VK_APIDUMP_FLUSH="true")
                     stdout, stderr = output/(name+".stdout.log"), output/(name+".stderr.log")
                     command = [backend, mode, output/name, samples]
+                    if backend == "d3d12" and mode == "drawing":
+                        command.append(raw)
                     case["command"] = list(map(str, [exe, *command]))
                     case["observation_environment"] = {key: env[key] for key in ("VK_INSTANCE_LAYERS", "VK_APIDUMP_DETAILED", "VK_APIDUMP_FLUSH") if key in env}
                     case["process"] = capture(exe, command, output, stdout, stderr, 180, env)

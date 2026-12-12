@@ -3,6 +3,7 @@
 #include "symocraft/platform/window.h"
 #include "symocraft/renderer/renderer.h"
 #include "graphics_bridge/native_bridge.h"
+#include "texture_fixture_lighting.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
@@ -396,7 +397,8 @@ Value ColorDocument(Color color) { return Value{std::vector<std::uint32_t>(color
 
 class Session {
 public:
-    Session(Renderer& renderer, Window& window, Report& report) : renderer_(renderer), window_(window), report_(report) {}
+    Session(Renderer& renderer, Window& window, Report& report, const std::filesystem::path& shaders)
+        : renderer_(renderer), window_(window), report_(report), constants_(Test::TextureFixtureLighting(shaders)) {}
 
     FrameResult Render(std::string_view name, const std::vector<MeshDraw>& draws, bool screenshot = true,
                        std::optional<SelectionBox> selection = {}, std::optional<CameraParameters> camera = {},
@@ -410,6 +412,7 @@ public:
         frame.draws = draws;
         frame.selection = selection;
         frame.request_screenshot = screenshot;
+        frame.pipeline_constants = constants_;
         const auto result = renderer_.Render(frame);
         Value row;
         row["name"] = name;
@@ -455,6 +458,7 @@ private:
     Renderer& renderer_;
     Window& window_;
     Report& report_;
+    Pipeline::Constants constants_;
     std::uint64_t serial_ = 0;
     std::size_t step_ = 0;
     std::set<std::uint64_t> submitted_;
@@ -510,7 +514,7 @@ void RunNormal(const Options& options, Window& window, Report& report) {
     report.Check(initial.framebuffer_extent.width == initial_drawable.width && initial.framebuffer_extent.height == initial_drawable.height,
         "initial framebuffer reports drawable pixels rather than logical request");
 
-    Session session{renderer, window, report};
+    Session session{renderer, window, report, config.shader_asset_root};
     auto texture_data = Fixture();
     const auto texture = renderer.CreateTextureArray(texture_data);
     auto quad_data = Quad(0);
@@ -577,12 +581,11 @@ void RunNormal(const Options& options, Window& window, Report& report) {
     for (auto& vertex : mixed_triangle.vertices) vertex.tex_coord.z = 0;
     const auto edge_mesh = renderer.CreateMesh(mixed_triangle);
     const auto edge_frame = session.Render("06f-physical-msaa-edge", {Draw(edge_mesh, solid_texture)});
-    const auto clear_color = Pixel(Capture(blank), 0, 0);
     std::uint64_t intermediate_coverage = 0;
     for (std::uint32_t y = 0; y < Capture(edge_frame).extent.height; ++y)
         for (std::uint32_t x = 0; x < Capture(edge_frame).extent.width; ++x) {
             const auto color = Pixel(Capture(edge_frame), x, y);
-            if (!NearColor(color, Red) && !NearColor(color, clear_color)) ++intermediate_coverage;
+            if (!NearColor(color, Red) && !NearColor(color, Pixel(Capture(blank), x, y))) ++intermediate_coverage;
         }
     report.value["physical_msaa_edge_probe"]["actual_samples"] = initial.actual_samples;
     report.value["physical_msaa_edge_probe"]["intermediate_coverage_pixels"] = intermediate_coverage;
@@ -608,7 +611,7 @@ void RunNormal(const Options& options, Window& window, Report& report) {
     report.Check(updated_repeat.statistics.upload_bytes == 0, "updated mesh becomes persistent after first upload");
     renderer.UpdateMesh(quad, MeshData{});
     const auto emptied = session.Render("12-empty-update", {Draw(quad, texture)});
-    report.Check(ChangedPixels(Capture(blank), Capture(emptied)) == 0 && emptied.statistics.draw_calls == 0,
+    report.Check(ChangedPixels(Capture(blank), Capture(emptied)) == 0 && emptied.statistics.draw_calls == blank.statistics.draw_calls,
         "empty mesh update retires old geometry and creates no draw call");
     renderer.DestroyMesh(quad);
     ExpectInvalidHandle(report, "destroyed mesh handle cannot be destroyed twice", [&] { renderer.DestroyMesh(quad); });
@@ -852,7 +855,7 @@ void RunConstructionFailure(const Options& options, Window& window, Report& repo
     report.value["recovery_backend_info"] = InfoDocument(recovered.GetInfo());
     report.Check(recovered.GetInfo().device_name == options.expected_device_name && !recovered.GetInfo().driver_version.empty() &&
         recovered.GetInfo().validation_enabled, "constructor recovery uses the expected actual RTX device and enabled Debug Layer");
-    Session session{recovered, window, report};
+    Session session{recovered, window, report, config.shader_asset_root};
     const auto texture = recovered.CreateTextureArray(Fixture());
     const auto mesh = recovered.CreateMesh(Quad(0));
     const auto recovery = session.Render("constructor-recovery", {Draw(mesh, texture)});

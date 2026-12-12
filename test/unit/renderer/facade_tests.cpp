@@ -479,6 +479,51 @@ namespace {
         ExpectCategory(RenderErrorCategory::InvalidInput, [&] { fixture.state->Render(Frame(0)); }, "decreasing frame identity");
     }
 
+    void CheckAnimationTime()
+    {
+        Fixture fixture;
+        fixture.state->Render(Frame(0));
+        Require(fixture.calls->last_frame.animation_time_seconds == 0.0f, "legacy frames use time zero");
+
+        auto frame = Frame(1);
+        for (float invalid : {-1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+            frame.animation_time_seconds = invalid;
+            ExpectCategory(RenderErrorCategory::InvalidInput, [&] { fixture.state->Render(frame); }, "invalid animation time");
+        }
+        Require(fixture.calls->renders == 1, "invalid animation time must not reach backend");
+        frame.animation_time_seconds = 1.4f;
+        Require(fixture.calls->last_frame.eye_sky_brightness == 1.0f, "unspecified environment uses open sky");
+        for (float invalid : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()}) {
+            frame.eye_sky_brightness = invalid;
+            ExpectCategory(RenderErrorCategory::InvalidInput, [&] { fixture.state->Render(frame); }, "invalid eye sky brightness");
+        }
+        frame.eye_sky_brightness = 0.4f;
+        frame.render_distance_blocks = 0;
+        ExpectCategory(RenderErrorCategory::InvalidInput, [&] { fixture.state->Render(frame); }, "zero render distance");
+        frame.render_distance_blocks = 112;
+        Require(!fixture.calls->last_frame.pipeline_constants, "legacy frames use the pipeline package default");
+        frame.pipeline_constants.emplace();
+        (*frame.pipeline_constants)[5][3] = std::numeric_limits<float>::infinity();
+        ExpectCategory(RenderErrorCategory::InvalidInput, [&] { fixture.state->Render(frame); }, "nonfinite pipeline constant");
+        Require(fixture.calls->renders == 1, "invalid pipeline constants must not reach the backend");
+        (*frame.pipeline_constants)[5][3] = -2.5f;
+        fixture.state->Render(frame);
+        Require(fixture.calls->last_frame.eye_sky_brightness == 0.4f && fixture.calls->last_frame.render_distance_blocks == 112,
+                "backend receives sky brightness and scene render distance");
+        Require(fixture.calls->last_frame.pipeline_constants == frame.pipeline_constants, "prepared constants are preserved");
+        frame.pipeline_constants.reset();
+        Require(fixture.calls->last_frame.pipeline_constants.has_value(), "prepared constants belong to the frame");
+        Require(fixture.calls->last_frame.animation_time_seconds == 1.4f, "backend receives caller's animation time");
+
+        fixture.state->Resize({0, 0});
+        ++frame.frame_id;
+        Require(fixture.state->Render(frame).skip_reason == FrameSkipReason::ZeroExtent, "frame skipped during suspension");
+        fixture.state->Resize({2, 1});
+        ++frame.frame_id;
+        fixture.state->Render(frame);
+        Require(fixture.calls->last_frame.animation_time_seconds == 1.4f, "restored frame preserves caller's frozen time");
+    }
+
     void CheckSuspensionAndLifecycle()
     {
         Fixture fixture;
@@ -744,6 +789,7 @@ int main()
         CheckTransactionalUpdates();
         CheckInputValidation();
         CheckFrameValidationAndOwnedResults();
+        CheckAnimationTime();
         CheckSuspensionAndLifecycle();
         CheckThreadAndReentry();
         CheckFrameStatisticsComposition();

@@ -1,7 +1,9 @@
 #include "application.h"
+#include "renderer_setup.h"
 #include "application_probe.h"
 #include "benchmark_scenario.h"
 #include "game_renderer.h"
+#include "eye_skylight.h"
 #include "demo_control.h"
 #include "demo_overlay.h"
 #include "startup_options.h"
@@ -129,7 +131,14 @@ namespace SymoCraft::Application {
                 world.report["scene"] = TestScene::Describe();
                 world.report["scene_digest"] = world.instance->Digest();
             } else {
-                world.pose = {"spawn", world.instance->FindSpawn(), -90.0f, 0.0f};
+                if (options.checkpoint == RiverShadowCheckpoint) {
+                    // Body center on the natural grass bank. The camera sits 0.65 blocks higher.
+                    world.pose = {RiverShadowCheckpoint, {24.5f, 96.9f, 15.5f}, -131.0f, -8.0f};
+                } else if (options.checkpoint == RiverSunbeamsCheckpoint) {
+                    world.pose = {RiverSunbeamsCheckpoint, {-51.5f, 93.9f, -24.5f}, -38.7f, 2.7f};
+                } else {
+                    world.pose = {"spawn", world.instance->FindSpawn(), -90.0f, 0.0f};
+                }
                 world.report["scene"]["name"] = "terrain";
                 world.report["scene_digest"] = world.report["terrain_digest"].as<std::string>();
             }
@@ -198,7 +207,7 @@ namespace SymoCraft::Application {
     void Detail::SetDemoProbe(DemoProbe probe, void* context) noexcept { demo_probe = probe; demo_context = context; }
 
     struct Application::Impl {
-        std::array<std::string, 4> option_strings;
+        std::array<std::string, 5> option_strings;
         StartupOptions options;
         Clock::time_point entry;
         std::thread::id owner = std::this_thread::get_id();
@@ -218,11 +227,13 @@ namespace SymoCraft::Application {
         bool initialization_started = false, initialized = false, run_started = false, shutdown_started = false;
         ShutdownReport shutdown;
         explicit Impl(const StartupOptions& value, Clock::time_point start)
-            : option_strings{std::string(value.checkpoint), std::string(value.renderer), std::string(value.profile_scenario), std::string(value.npc_scene)},
+            : option_strings{std::string(value.checkpoint), std::string(value.renderer), std::string(value.profile_scenario), std::string(value.npc_scene),
+                             std::string(value.sky_preset)},
               options(value), entry(start) {
             options.checkpoint = option_strings[0]; options.renderer = option_strings[1];
             options.profile_scenario = option_strings[2];
             options.npc_scene = option_strings[3];
+            options.sky_preset = option_strings[4];
         }
         bool DemoMode() const noexcept { return options.npc_scene == "demo"; }
         void AssembleRun(PreparedWorld& prepared) {
@@ -384,6 +395,8 @@ namespace SymoCraft::Application {
         auto& window = *state.window;
         const auto& options = state.options;
         double previous_frame_time = Window::Time();
+        double animation_time_seconds = 0.0;
+        AppRendering::EyeSkylight eye_skylight;
         bool paused = false, paused_minimized = false;
         unsigned rendered_frames = 0;
         std::uint64_t next_frame_id = 1;
@@ -464,6 +477,8 @@ namespace SymoCraft::Application {
             auto& world = *state.run->world;
             const bool advance = !state.DemoMode() || state.demo.Playing();
             Simulation::AdvanceStatistics frame_statistics;
+            const double scene_delta = advance && !resumed ? delta : 0.0;
+            animation_time_seconds += scene_delta;
             if (advance) {
                 Simulation::AdvanceInput intent;
                 if (state.scenario) {
@@ -583,7 +598,11 @@ namespace SymoCraft::Application {
             const auto view = Simulation::DeriveView(state.DemoMode() ? state.run->observer : result.pose,
                 display_lens, window.GetAspectRatio());
             const auto frame_id = next_frame_id++;
-            const auto frame = state.renderer->Render(frame_id, view, state.DemoMode() ? std::nullopt : Selection(result));
+            const float sky_brightness = state.renderer->Backend() == Rendering::Backend::D3D12 ?
+                eye_skylight.Update(world, view.position, scene_delta, rebuilt_chunks != 0) : 1.0f;
+            constexpr float render_distance = static_cast<float>(World::chunk_radius * k_chunk_length);
+            const auto frame = state.renderer->Render(frame_id, view, state.DemoMode() ? std::nullopt : Selection(result), false,
+                                                      static_cast<float>(animation_time_seconds), render_distance, sky_brightness);
             const auto present_end = Clock::now();
             if (state.renderer->Modern()) {
                 SYMOCRAFT_PROFILE_PLOT("renderer.draw [calls per frame]", frame.result.statistics.draw_calls);

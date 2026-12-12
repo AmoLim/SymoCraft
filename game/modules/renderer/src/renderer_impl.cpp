@@ -3,6 +3,7 @@
 #include "validation.h"
 
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 namespace SymoCraft::Rendering::Detail {
@@ -141,11 +142,27 @@ FrameResult RendererState::Render(const FrameInput& frame) {
         if (has_frame_ && frame.frame_id <= last_frame_id_)
             throw std::invalid_argument("frame identity must increase strictly after each accepted frame");
         ValidateCamera(frame.camera);
+        if (!std::isfinite(frame.animation_time_seconds) || frame.animation_time_seconds < 0.0f)
+            throw std::invalid_argument("animation time must be finite and nonnegative");
+        if (!std::isfinite(frame.render_distance_blocks) || frame.render_distance_blocks <= 0.0f)
+            throw std::invalid_argument("render distance must be finite and positive");
+        if (!std::isfinite(frame.eye_sky_brightness) || frame.eye_sky_brightness < 0.0f || frame.eye_sky_brightness > 1.0f)
+            throw std::invalid_argument("eye sky brightness must be finite and within [0,1]");
+        if (frame.pipeline_constants) {
+            for (const auto& slot : *frame.pipeline_constants)
+                for (float value : slot)
+                    if (!std::isfinite(value))
+                        throw std::invalid_argument("pipeline constants must be finite");
+        }
         if (frame.selection) ValidateSelection(*frame.selection);
 
         PreparedFrame prepared;
         prepared.frame_id = frame.frame_id;
         prepared.camera = frame.camera;
+        prepared.animation_time_seconds = frame.animation_time_seconds;
+        prepared.pipeline_constants = frame.pipeline_constants;
+        prepared.render_distance_blocks = frame.render_distance_blocks;
+        prepared.eye_sky_brightness = frame.eye_sky_brightness;
         prepared.selection = frame.selection;
         prepared.request_screenshot = frame.request_screenshot;
         prepared.extent = info_.framebuffer_extent;
