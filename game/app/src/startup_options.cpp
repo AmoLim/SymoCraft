@@ -5,13 +5,19 @@
 #include <string>
 
 namespace SymoCraft {
+    namespace {
+        constexpr bool IsRiverCheckpoint(std::string_view name) {
+            return name == RiverShadowCheckpoint || name == RiverSunbeamsCheckpoint;
+        }
+    }
+
     StartupOptions ParseStartupOptions(std::span<const std::string_view> arguments) {
         StartupOptions result;
         enum Option : std::size_t { Seed, Scene, Checkpoint, TestEdits, Summary, Frames, Assets,
-            Width, Height, Vsync, Renderer, Msaa, Validation, Profile, Seconds, Count };
+            Width, Height, Vsync, Renderer, Msaa, Validation, Profile, Seconds, Sky, Count };
         constexpr std::array names{"--seed", "--scene", "--checkpoint", "--test-edits", "--world-summary",
             "--smoke-frames", "--check-assets", "--width", "--height", "--vsync", "--renderer", "--msaa",
-            "--validation", "--profile-scenario", "--scenario-seconds"};
+            "--validation", "--profile-scenario", "--scenario-seconds", "--sky"};
         constexpr std::array retired{"--benchmark", "--output", "--warmup-seconds", "--sample-seconds",
             "--focus-policy", "--foreground-ready-timeout-seconds"};
         std::array<bool, Count> seen{};
@@ -57,6 +63,10 @@ namespace SymoCraft {
                     if (number == 0 || number > 1200) throw std::invalid_argument("--scenario-seconds must be 1..1200");
                     result.scenario_seconds = number;
                 }
+            } else if (option == Sky) {
+                if (value != "day" && value != "noon" && value != "sunset")
+                    throw std::invalid_argument("--sky expects day, noon or sunset");
+                result.sky_preset = value;
             } else if (option == Renderer) {
                 if (value != "opengl" && value != "d3d12" && value != "vulkan") throw std::invalid_argument("Unknown --renderer");
                 result.renderer = value;
@@ -68,7 +78,7 @@ namespace SymoCraft {
                 result.profile_scenario = value;
             } else {
                 constexpr std::array checkpoints{"spawn", "positive-x", "negative-x", "four-chunk", "wall-corner", "low-ceiling", "single-block"};
-                bool found = false;
+                bool found = IsRiverCheckpoint(value);
                 for (const auto name : checkpoints) found |= value == name;
                 if (!found) throw std::invalid_argument("Unknown --checkpoint");
                 result.checkpoint = value;
@@ -76,12 +86,14 @@ namespace SymoCraft {
         }
         if (result.check_assets) {
             for (std::size_t i = 0; i < seen.size(); ++i)
-                if (seen[i] && i != Assets && i != Renderer)
-                    throw std::invalid_argument("--check-assets only accepts --renderer");
+                if (seen[i] && i != Assets && i != Renderer && i != Sky)
+                    throw std::invalid_argument("--check-assets only accepts --renderer and --sky");
         }
         if (result.world_summary && result.frame_limit) throw std::invalid_argument("--world-summary conflicts with --smoke-frames");
-        if (result.world_summary && (seen[Renderer] || seen[Msaa] || seen[Validation]))
+        if (result.world_summary && (seen[Renderer] || seen[Msaa] || seen[Validation] || seen[Sky]))
             throw std::invalid_argument("--world-summary does not configure a renderer");
+        if (seen[Sky] && result.renderer != "d3d12")
+            throw std::invalid_argument("--sky requires the D3D12 pipeline");
         if (result.renderer == "opengl" && (seen[Msaa] || seen[Validation]))
             throw std::invalid_argument("--msaa and --validation overrides require a modern renderer");
         if (!result.profile_scenario.empty()) {
@@ -92,8 +104,14 @@ namespace SymoCraft {
         } else if (seen[Width] || seen[Height] || seen[Vsync] || seen[Seconds]) {
             throw std::invalid_argument("--width, --height, --vsync and --scenario-seconds require --profile-scenario");
         }
-        if (!result.regression_scene && (seen[Checkpoint] || result.test_edits))
-            throw std::invalid_argument("--checkpoint and --test-edits require the regression scene");
+        if (IsRiverCheckpoint(result.checkpoint)) {
+            if (result.regression_scene || result.seed != 12u)
+                throw std::invalid_argument("--checkpoint " + std::string(result.checkpoint) + " requires --scene terrain and --seed 12");
+        } else if (!result.regression_scene && seen[Checkpoint]) {
+            throw std::invalid_argument("This checkpoint requires the regression scene");
+        }
+        if (!result.regression_scene && result.test_edits)
+            throw std::invalid_argument("--test-edits requires the regression scene");
         return result;
     }
 }

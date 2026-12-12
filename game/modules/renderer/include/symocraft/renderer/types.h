@@ -2,6 +2,7 @@
 
 #include "symocraft/scene/mesh.h"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,8 @@ enum class Backend { OpenGL, D3D12, Vulkan };
 enum class PixelFormat { RGBA8 };
 enum class ColorSpace { Linear, SRGB };
 
+using PipelineConstants = std::array<std::array<float, 4>, 6>;
+
 struct RendererConfig {
     Backend backend = Backend::D3D12;
     bool vsync = true;
@@ -26,6 +29,7 @@ struct RendererConfig {
     bool enable_validation = true;
     std::filesystem::path shader_asset_root;
     std::chrono::milliseconds wait_timeout{2500};
+    std::string pipeline_preset; // Empty selects the default declared by the package.
 };
 
 struct TextureArrayData {
@@ -102,6 +106,14 @@ struct FrameInput {
     std::span<const MeshDraw> draws;
     std::optional<SelectionBox> selection;
     bool request_screenshot = false;
+    // Elapsed active scene time in seconds. Keeping it fixed makes a frame reproducible.
+    float animation_time_seconds = 0.0f;
+    // Supplied values override the selected package constants for this frame.
+    std::optional<PipelineConstants> pipeline_constants;
+    // Scene visibility radius in blocks, distinct from the projection's far clip.
+    float render_distance_blocks = 160.0f;
+    // Normalized sky light reaching the camera's voxel.
+    float eye_sky_brightness = 1.0f;
 };
 
 enum class FrameStatus { Presented, Skipped };

@@ -2,7 +2,7 @@ include("${SYMOCRAFT_REPOSITORY_ROOT}/cmake/ThirdPartyGame.cmake")
 include("${SYMOCRAFT_REPOSITORY_ROOT}/cmake/StageAssets.cmake")
 
 add_subdirectory(modules/profiling)
-foreach(module IN ITEMS foundation scene assets ecs world simulation telemetry)
+foreach(module IN ITEMS foundation scene assets pipeline ecs world simulation telemetry)
     add_subdirectory("modules/${module}")
 endforeach()
 if(SYMOCRAFT_BUILD_GAME)
@@ -10,6 +10,9 @@ if(SYMOCRAFT_BUILD_GAME)
     add_subdirectory(modules/platform)
 endif()
 add_subdirectory(modules/renderer)
+if(TARGET symocraft_renderer_d3d12)
+    add_subdirectory("${SYMOCRAFT_REPOSITORY_ROOT}/assets/pipelines/default" pipelines/default)
+endif()
 add_subdirectory(app)
 
 # Only private implementation owners consume the optional instrumentation facade.

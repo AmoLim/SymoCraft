@@ -21,6 +21,27 @@ int main() {
         Require(!defaults.seed && defaults.profile_scenario.empty());
         Require(defaults.renderer == "d3d12" && defaults.requested_samples == 4 && defaults.enable_validation);
         Require(Parse({"--renderer", "opengl"}).renderer == "opengl");
+        Require(defaults.sky_preset.empty());
+        Require(Parse({"--sky", "day", "--seed", "12"}).sky_preset == "day");
+        Require(Parse({"--renderer", "d3d12", "--sky", "day"}).renderer == "d3d12");
+        Require(Parse({"--sky", "noon", "--check-assets"}).sky_preset == "noon");
+        Require(Parse({"--sky", "sunset", "--seed", "12"}).sky_preset == "sunset");
+        Require(Parse({"--check-assets", "--sky", "sunset"}).sky_preset == "sunset");
+        Reject({"--renderer", "vulkan", "--sky", "sunset"});
+        Reject({"--sky", "night"});
+        Reject({"--renderer", "vulkan", "--sky", "noon"});
+        Reject({"--sky"});
+        Reject({"--sky", "unknown"});
+        Reject({"--sky", "day", "--sky", "day"});
+        Reject({"--renderer", "vulkan", "--sky", "day"});
+        Reject({"--sky", "day", "--renderer", "opengl"});
+        Reject({"--world-summary", "--sky", "day"});
+        Require(Parse({"--sky", "day", "--check-assets"}).check_assets);
+        const auto preflight = Parse({"--renderer", "d3d12", "--sky", "day", "--check-assets"});
+        Require(preflight.check_assets && preflight.sky_preset == "day");
+        Reject({"--check-assets", "--sky", "day", "--renderer", "vulkan"});
+        Reject({"--check-assets", "--sky", "unknown"});
+        Reject({"--check-assets", "--sky", "day", "--seed", "12"});
         for (const auto name : {"static", "walk", "edit"}) {
             const auto scenario = Parse({"--profile-scenario", name});
             Require(scenario.profile_scenario == name && scenario.scenario_seconds == 60);
@@ -81,6 +102,16 @@ int main() {
         Reject({"--seed"}); Reject({"--seed","-1"}); Reject({"--seed","+1"});
         Reject({"--seed","4294967296"}); Reject({"--seed","1x"}); Reject({"--seed",""});
         Reject({"--seed","1","--seed","2"}); Reject({"--scene","unknown"});
+        for (auto checkpoint : {SymoCraft::RiverShadowCheckpoint, SymoCraft::RiverSunbeamsCheckpoint}) {
+            const auto river = Parse({"--seed","12","--checkpoint",checkpoint});
+            Require(river.checkpoint == checkpoint && !river.regression_scene && !river.test_edits &&
+                    river.seed == 12u && river.profile_scenario.empty() && river.frame_limit == 0);
+            Reject({"--checkpoint",checkpoint});
+            Reject({"--seed","11","--checkpoint",checkpoint});
+            Reject({"--seed","12","--checkpoint",checkpoint,"--scene","regression"});
+            Reject({"--seed","12","--checkpoint",checkpoint,"--test-edits"});
+        }
+        Require(Parse({"--seed","12"}).checkpoint == "spawn");
         Reject({"--checkpoint","spawn"}); Reject({"--test-edits"});
         Reject({"--scene","regression","--checkpoint","unknown"});
         Reject({"--world-summary","--smoke-frames","1"});

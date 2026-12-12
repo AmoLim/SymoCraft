@@ -111,6 +111,21 @@ foreach(case IN LISTS cases)
     check_source("${case}" "${root}" "${module}" "${path}" "${content}" "${accepted}")
 endforeach()
 
+set(root "${OUTPUT}/pipeline-private-include")
+file(MAKE_DIRECTORY "${root}/game/modules/renderer/src" "${root}/assets/pipelines/example")
+file(WRITE "${root}/assets/pipelines/example/pass.h" "#pragma once\n")
+check_source("pipeline-private-include" "${root}" renderer "${root}/game/modules/renderer/src/probe.cpp"
+    "#include \"../../../../assets/pipelines/example/pass.h\"\n" FALSE)
+
+set(root "${OUTPUT}/pipeline-source-owner")
+file(MAKE_DIRECTORY "${root}/game/app" "${root}/assets/pipelines/example")
+file(WRITE "${root}/assets/pipelines/example/pass.cpp" "int pass() { return 0; }\n")
+file(WRITE "${root}/game/app/CMakeLists.txt"
+    "add_library(host STATIC ../../assets/pipelines/example/pass.cpp)\nset_target_properties(host PROPERTIES LINKER_LANGUAGE CXX)\n")
+check_target("pipeline-source-owner" "${root}"
+    "cmake_minimum_required(VERSION 3.22)\nproject(PipelineOwner LANGUAGES NONE)\nset(SYMOCRAFT_REPOSITORY_ROOT \"${root}\")\nadd_subdirectory(game/app)\n"
+    FALSE "compiles a private pipeline asset")
+
 # Physics is a nested owner, not part of simulation's private implementation.
 function(physics_source_case case module path header accepted)
     set(root "${OUTPUT}/${case}")

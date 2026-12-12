@@ -37,6 +37,16 @@ constexpr DXGI_FORMAT StorageFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT ColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT SrgbTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
 constexpr DXGI_FORMAT DepthFormat = DXGI_FORMAT_D32_FLOAT;
+constexpr DXGI_FORMAT LinearFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr UINT LinearImageCount = 4; // Full scene, full processed color, two reduced filter surfaces.
+
+constexpr UINT LinearIndex(Pipeline::Target target) {
+    return static_cast<UINT>(target) - static_cast<UINT>(Pipeline::Target::LinearSceneDepth);
+}
+
+Extent2D FilterExtent(Extent2D extent) {
+    return {(extent.width + 3) / 4, (extent.height + 1) / 2};
+}
 
 struct EventHandle {
     HANDLE value = nullptr;
@@ -147,9 +157,32 @@ struct FrameContext {
     SrvBindingCache srv_bindings;
     ComPtr<ID3D12Resource> selection;
     ComPtr<ID3D12Resource> screenshot;
+    ComPtr<ID3D12Resource> temporal_uniforms;
     std::vector<std::shared_ptr<MeshResource>> mesh_refs;
     std::vector<std::shared_ptr<TextureResource>> texture_refs;
     UINT64 fence = 0;
+};
+
+struct AuxiliaryTarget {
+    ComPtr<ID3D12Resource> color, depth;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv{}, dsv{};
+    Extent2D extent{};
+    std::array<float, 4> clear_color{};
+    float clear_depth = 1.0f;
+};
+
+std::size_t AuxiliaryIndex(Pipeline::Target target) {
+    return target == Pipeline::Target::Aux2FloatDepth ? 1 : 0;
+}
+
+// Single-queue history is shared by successive frames. The SRV heaps are per
+// frame slot so a queued command list always retains its original descriptors.
+struct HistoryResources {
+    std::array<ComPtr<ID3D12Resource>,2> values;
+    ComPtr<ID3D12Resource> front_depth, opaque_depth, scene_color;
+    ComPtr<ID3D12Resource> post_color;
+    std::array<ComPtr<ID3D12Resource>, LinearImageCount> linear;
+    std::array<ComPtr<ID3D12Resource>,2> temporal_color;
 };
 
 struct NativeQuarantine {
@@ -163,6 +196,8 @@ struct NativeQuarantine {
     ComPtr<ID3D12DescriptorHeap> rtv_heap, dsv_heap;
     D3D12::PipelineSet pipelines;
     std::array<ComPtr<ID3D12Resource>, FrameCount> backbuffers, depth, color;
+    std::array<AuxiliaryTarget, 2> auxiliary;
+    HistoryResources history;
     std::array<FrameContext, FrameCount> frames;
     std::map<BackendResourceId, std::shared_ptr<MeshResource>, IdLess> meshes;
     std::map<BackendResourceId, std::shared_ptr<TextureResource>, IdLess> textures;
@@ -208,6 +243,7 @@ void ValidateGpuPosition(const glm::mat4& matrix, const std::array<double, 3>& m
 struct CameraMatrices {
     glm::dmat4 projection{1.0};
     glm::dmat4 view{1.0};
+    std::array<glm::vec4, 3> view_rays;
 };
 
 CameraMatrices CameraMatrix(const CameraParameters& camera, Extent2D extent) {
@@ -228,7 +264,10 @@ CameraMatrices CameraMatrix(const CameraParameters& camera, Extent2D extent) {
     const auto projection = glm::perspectiveRH_ZO(static_cast<double>(camera.vertical_fov_radians),
                                                   extent.AspectRatio(), static_cast<double>(camera.near_plane),
                                                   static_cast<double>(camera.far_plane));
-    return {projection, view};
+    // Convert clip-space x/y to world directions without introducing eye translation.
+    return {projection, view, {glm::vec4(glm::vec3(side / projection[0][0]), 0.0f),
+                               glm::vec4(glm::vec3(up / projection[1][1]), 0.0f),
+                               glm::vec4(glm::vec3(forward), 0.0f)}};
 }
 
 class D3D12Backend final : public RenderBackend {
@@ -303,6 +342,17 @@ private:
     void CreateSizeResources(Extent2D extent);
     std::array<ComPtr<ID3D12Resource>, FrameCount> MakeDepth(Extent2D extent);
     std::array<ComPtr<ID3D12Resource>, FrameCount> MakeColor(Extent2D extent);
+    ComPtr<ID3D12Resource> MakeDepthTexture(Extent2D extent, UINT samples, float clear_depth);
+    ComPtr<ID3D12Resource> MakeColorTexture(Extent2D extent, UINT samples, D3D12_RESOURCE_STATES initial_state,
+                                          DXGI_FORMAT format, const std::array<float, 4>& clear_color);
+    std::array<AuxiliaryTarget, 2> MakeAuxiliaryTargets(Extent2D extent);
+    HistoryResources MakeHistoryResources(Extent2D extent);
+    void WriteHistoryViews(ID3D12DescriptorHeap* heap, UINT first);
+    void UpdateTemporalUniforms(FrameContext& frame, const CameraParameters& camera, Extent2D extent);
+    D3D12_CPU_DESCRIPTOR_HANDLE HistoryRtv(UINT index) const;
+    D3D12_CPU_DESCRIPTOR_HANDLE LinearRtv(Pipeline::Target target) const {
+        return HistoryRtv(pipelines_.HistoryRtvs() + LinearIndex(target));
+    }
     void ReleaseSizeResources() noexcept;
     void Check(HRESULT result, const char* operation, bool initializing = false);
     void CheckDebug(const char* operation);
@@ -349,6 +399,15 @@ private:
     std::array<ComPtr<ID3D12Resource>, FrameCount> backbuffers_;
     std::array<ComPtr<ID3D12Resource>, FrameCount> depth_;
     std::array<ComPtr<ID3D12Resource>, FrameCount> color_;
+    // A single direct queue serializes all uses. Resize retires it at the same fence as frame targets.
+    std::array<AuxiliaryTarget, 2> auxiliary_;
+    HistoryResources history_;
+    UINT read_history_ = 0;
+    bool clear_history_ = true;
+    std::optional<CameraParameters> previous_camera_;
+    std::optional<float> last_scene_time_;
+    float smooth_frame_time_ = 0;
+    UINT frame_counter_ = 0;
     std::array<FrameContext, FrameCount> frames_;
     std::map<BackendResourceId, std::shared_ptr<MeshResource>, IdLess> meshes_;
     std::map<BackendResourceId, std::shared_ptr<TextureResource>, IdLess> textures_;
@@ -481,14 +540,15 @@ void D3D12Backend::Initialize(Window& window) {
                               {}, "requested_samples=" + std::to_string(config_.requested_samples));
     }
     pipelines_ = D3D12::CreatePipelines(device_.Get(), config_.shader_asset_root, ColorFormat,
-                                      DepthFormat, info_.actual_samples);
+                                      DepthFormat, info_.actual_samples, config_.pipeline_preset);
     D3D12_DESCRIPTOR_HEAP_DESC rtv{};
     rtv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    rtv.NumDescriptors = FrameCount * 2;
+    rtv.NumDescriptors = FrameCount * 2 + pipelines_.AuxiliarySlots() + pipelines_.HistoryRtvs() +
+                         (pipelines_.has_linear_scene ? LinearImageCount : 0u);
     Check(device_->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&rtv_heap_)), "CreateDescriptorHeap(RTV)", true);
     D3D12_DESCRIPTOR_HEAP_DESC dsv{};
     dsv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    dsv.NumDescriptors = FrameCount;
+    dsv.NumDescriptors = FrameCount + pipelines_.AuxiliarySlots();
     Check(device_->CreateDescriptorHeap(&dsv, IID_PPV_ARGS(&dsv_heap_)), "CreateDescriptorHeap(DSV)", true);
     rtv_stride_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     dsv_stride_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -563,34 +623,206 @@ void D3D12Backend::SelectDevice() {
                       {}, rejected.str());
 }
 
-std::array<ComPtr<ID3D12Resource>, FrameCount> D3D12Backend::MakeDepth(Extent2D extent) {
-    std::array<ComPtr<ID3D12Resource>, FrameCount> result;
+ComPtr<ID3D12Resource> D3D12Backend::MakeDepthTexture(Extent2D extent, UINT samples, float clear_depth) {
+    ComPtr<ID3D12Resource> result;
     const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
-    const auto desc = Texture(extent, 1, DepthFormat, info_.actual_samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    const auto desc = Texture(extent, 1, DepthFormat, samples, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     D3D12_CLEAR_VALUE clear{};
     clear.Format = DepthFormat;
-    clear.DepthStencil.Depth = 1.0f;
-    for (auto& depth : result)
-        Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                                              &clear, IID_PPV_ARGS(&depth)), "CreateResource(depth)");
+    clear.DepthStencil.Depth = clear_depth;
+    Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                                          &clear, IID_PPV_ARGS(&result)), "CreateResource(depth)");
+    return result;
+}
+
+ComPtr<ID3D12Resource> D3D12Backend::MakeColorTexture(Extent2D extent, UINT samples, D3D12_RESOURCE_STATES initial_state,
+                                                       DXGI_FORMAT format, const std::array<float, 4>& clear_color) {
+    ComPtr<ID3D12Resource> result;
+    const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+    const auto desc = Texture(extent, 1, format, samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = format;
+    std::copy(clear_color.begin(), clear_color.end(), clear.Color);
+    Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, initial_state,
+                                          &clear, IID_PPV_ARGS(&result)), "CreateResource(frame color)");
+    return result;
+}
+
+std::array<ComPtr<ID3D12Resource>, FrameCount> D3D12Backend::MakeDepth(Extent2D extent) {
+    std::array<ComPtr<ID3D12Resource>, FrameCount> result;
+    for (auto& depth : result) depth = MakeDepthTexture(extent, info_.actual_samples, pipelines_.clear_depth);
     return result;
 }
 
 std::array<ComPtr<ID3D12Resource>, FrameCount> D3D12Backend::MakeColor(Extent2D extent) {
     std::array<ComPtr<ID3D12Resource>, FrameCount> result;
-    if (info_.actual_samples == 1) return result;
-    const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
-    const auto desc = Texture(extent, 1, StorageFormat, info_.actual_samples, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    D3D12_CLEAR_VALUE clear{};
-    clear.Format = ColorFormat;
-    clear.Color[0] = 0.529f; clear.Color[1] = 0.808f; clear.Color[2] = 0.922f; clear.Color[3] = 1.0f;
-    for (auto& color : result)
-        Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET,
-                                              &clear, IID_PPV_ARGS(&color)), "CreateResource(MSAA color)");
+    if (info_.actual_samples > 1) {
+        for (auto& color : result)
+            color = MakeColorTexture(extent, info_.actual_samples, D3D12_RESOURCE_STATE_RENDER_TARGET, StorageFormat, pipelines_.clear_color);
+    }
     return result;
 }
 
+std::array<AuxiliaryTarget, 2> D3D12Backend::MakeAuxiliaryTargets(Extent2D extent) {
+    std::array<AuxiliaryTarget, 2> targets{};
+    auto create = [&](AuxiliaryTarget& target, Extent2D size, DXGI_FORMAT format,
+                      const std::array<float, 4>& clear_color, float clear_depth) {
+        target.extent = size;
+        target.clear_color = clear_color;
+        target.clear_depth = clear_depth;
+        target.color = MakeColorTexture(size, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, format, clear_color);
+        target.depth = MakeDepthTexture(size, 1, clear_depth);
+    };
+    if (pipelines_.has_aux_target)
+        create(targets[0], extent, pipelines_.has_linear_scene ? LinearFormat : ColorFormat, pipelines_.clear_color, pipelines_.clear_depth);
+    if (auxiliary_[1].color) {
+        // Fixed-size attachments survive swapchain resizes.
+        targets[1] = auxiliary_[1];
+    } else if (pipelines_.aux2_extent[0]) {
+        create(targets[1], {pipelines_.aux2_extent[0], pipelines_.aux2_extent[1]}, DXGI_FORMAT_R32_FLOAT,
+               {1.0f, 1.0f, 1.0f, 1.0f}, 1.0f);
+    }
+    return targets;
+}
+
+HistoryResources D3D12Backend::MakeHistoryResources(Extent2D extent) {
+    HistoryResources resources;
+    constexpr auto read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    if (pipelines_.has_linear_scene) {
+        for (UINT i = 0; i < resources.linear.size(); ++i)
+            resources.linear[i] = MakeColorTexture(i < 2 ? extent : FilterExtent(extent),
+                i == 0 ? info_.actual_samples : 1u, read, LinearFormat, pipelines_.clear_color);
+    }
+    if (!pipelines_.has_history && !pipelines_.has_color_history) return resources;
+    if (pipelines_.has_history) {
+        for (auto& value : resources.values)
+            value = MakeColorTexture({1,1}, 1, read, DXGI_FORMAT_R32_FLOAT, {});
+    }
+    const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+    const auto make_snapshot = [&](DXGI_FORMAT format, ComPtr<ID3D12Resource>& out) {
+        const bool depth = format == DXGI_FORMAT_R32_TYPELESS;
+        const auto desc = Texture(extent, 1, format, depth ? info_.actual_samples : 1,
+                                  depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE);
+        Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, read, nullptr,
+              IID_PPV_ARGS(&out)), "CreateResource(frame snapshot)");
+    };
+    make_snapshot(DXGI_FORMAT_R32_TYPELESS, resources.front_depth);
+    make_snapshot(DXGI_FORMAT_R32_TYPELESS, resources.opaque_depth);
+    make_snapshot(pipelines_.has_linear_scene ? LinearFormat : StorageFormat, resources.scene_color);
+    if (pipelines_.has_color_history) {
+        make_snapshot(StorageFormat, resources.post_color);
+        for (auto& image : resources.temporal_color)
+            image = MakeColorTexture(extent, 1, read, DXGI_FORMAT_R16G16B16A16_FLOAT, {});
+    }
+    return resources;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE D3D12Backend::HistoryRtv(UINT index) const {
+    auto handle = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    handle.ptr += (FrameCount * 2 + pipelines_.AuxiliarySlots() + index) * rtv_stride_;
+    return handle;
+}
+
+void D3D12Backend::WriteHistoryViews(ID3D12DescriptorHeap* heap, UINT first) {
+    auto handle = heap->GetCPUDescriptorHandleForHeapStart();
+    handle.ptr += static_cast<SIZE_T>(first) * srv_stride_;
+    auto write = [&](ID3D12Resource* resource) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        const auto desc = resource->GetDesc();
+        view.Format = desc.Format == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT : desc.Format;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        if (desc.SampleDesc.Count > 1)
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        else {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Texture2D.MipLevels = 1;
+        }
+        device_->CreateShaderResourceView(resource, &view, handle);
+        handle.ptr += srv_stride_;
+    };
+    for (const auto& value : history_.values) {
+        if (!value) continue;
+        write(value.Get());
+        write(history_.front_depth.Get());
+        write(history_.opaque_depth.Get());
+        write(history_.scene_color.Get());
+    }
+    if (pipelines_.has_color_history) {
+        for (const auto& image : history_.temporal_color) {
+            write(history_.front_depth.Get());
+            write(history_.opaque_depth.Get());
+            write(history_.scene_color.Get());
+            write(history_.post_color.Get());
+            write(image.Get());
+        }
+    }
+    if (pipelines_.has_linear_scene)
+        for (UINT i = 1; i < history_.linear.size(); ++i) write(history_.linear[i].Get());
+}
+
+// Each swap-chain slot is fenced before the CPU updates its upload buffer.
+void D3D12Backend::UpdateTemporalUniforms(FrameContext& frame, const CameraParameters& current, Extent2D extent) {
+    struct Uniforms {
+        glm::mat4 previous_clip_from_eye;
+        glm::vec4 state;
+    };
+    static_assert(sizeof(Uniforms) == 80);
+    auto previous = previous_camera_.value_or(current);
+    const auto delta = glm::dvec3(current.position) - glm::dvec3(previous.position);
+    const double distance = glm::length(delta);
+    // A cut between disjoint view volumes has no sample in common.
+    const double largest_ray = std::hypot(1.0, std::hypot(extent.AspectRatio(), 1.0) *
+        std::max(std::tan(0.5 * current.vertical_fov_radians), std::tan(0.5 * previous.vertical_fov_radians)));
+    const bool valid = previous_camera_.has_value() &&
+        distance <= (static_cast<double>(current.far_plane) + previous.far_plane) * largest_ray;
+    if (!valid) previous = current;
+    auto matrix = CameraMatrix(previous, extent);
+    // Apply the displacement before narrowing to float, even in distant worlds.
+    matrix.view[3] = glm::dmat4(glm::dmat3(matrix.view)) * glm::dvec4(valid ? delta : glm::dvec3(0.0), 1.0);
+    const Uniforms uniform{GpuMatrix(matrix.projection * matrix.view, "previous camera transform"),
+                           {valid ? static_cast<float>(std::min(distance, static_cast<double>(std::numeric_limits<float>::max()))) : 0.f,
+                            valid ? 1.f : 0.f, 0.f, 0.f}};
+    if (!frame.temporal_uniforms) {
+        const auto heap = Heap(D3D12_HEAP_TYPE_UPLOAD);
+        const auto desc = Buffer(D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+        Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&frame.temporal_uniforms)),
+              "CreateResource(temporal uniforms)");
+    }
+    void* mapped{};
+    const D3D12_RANGE no_read{};
+    Check(frame.temporal_uniforms->Map(0, &no_read, &mapped), "Map(temporal uniforms)");
+    std::memcpy(mapped, &uniform, sizeof(uniform));
+    const D3D12_RANGE written{0,sizeof(uniform)};
+    frame.temporal_uniforms->Unmap(0, &written);
+}
+
 void D3D12Backend::CreateSizeResources(Extent2D extent) {
+    if (pipelines_.has_linear_scene) {
+        for (UINT i = 0; i < history_.linear.size(); ++i) {
+            device_->CreateRenderTargetView(history_.linear[i].Get(), nullptr, HistoryRtv(pipelines_.HistoryRtvs() + i));
+            SYMOCRAFT_D3D12_NAME(history_.linear[i].Get(), L"Frame.LinearColor[" + std::to_wstring(i) + L"]");
+        }
+    }
+    for (UINT i = 0; i < history_.values.size(); ++i) {
+        if (pipelines_.has_history)
+            device_->CreateRenderTargetView(history_.values[i].Get(), nullptr, HistoryRtv(i));
+        if (pipelines_.has_color_history)
+            device_->CreateRenderTargetView(history_.temporal_color[i].Get(), nullptr,
+                                            HistoryRtv((pipelines_.has_history ? 2u : 0u) + i));
+    }
+    for (std::size_t i = 0; i < auxiliary_.size(); ++i) {
+        auto& target = auxiliary_[i];
+        if (!target.color) continue;
+        target.rtv = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+        target.rtv.ptr += (FrameCount * 2 + i) * rtv_stride_;
+        target.dsv = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
+        target.dsv.ptr += (FrameCount + i) * dsv_stride_;
+        device_->CreateRenderTargetView(target.color.Get(), nullptr, target.rtv);
+        device_->CreateDepthStencilView(target.depth.Get(), nullptr, target.dsv);
+        SYMOCRAFT_D3D12_NAME(target.color.Get(), L"Frame.AuxiliaryColor[" + std::to_wstring(i) + L"]");
+        SYMOCRAFT_D3D12_NAME(target.depth.Get(), L"Frame.AuxiliaryDepth[" + std::to_wstring(i) + L"]");
+    }
     for (UINT index = 0; index < FrameCount; ++index) {
         Check(swapchain_->GetBuffer(index, IID_PPV_ARGS(&backbuffers_[index])), "Swapchain.GetBuffer");
         SYMOCRAFT_D3D12_NAME(backbuffers_[index].Get(), L"Present.Color[" + std::to_wstring(index) + L"]");
@@ -628,6 +860,8 @@ void D3D12Backend::CreateSizeResources(Extent2D extent) {
 void D3D12Backend::CreateSwapchain(Extent2D extent) {
     depth_ = MakeDepth(extent);
     color_ = MakeColor(extent);
+    auxiliary_ = MakeAuxiliaryTargets(extent);
+    history_ = MakeHistoryResources(extent);
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = extent.width;
     desc.Height = extent.height;
@@ -879,6 +1113,7 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
     return Operation("Render", [&] {
         FrameResult result;
         UINT index{};
+        float smooth_time{};
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT capture_footprint{};
         UINT64 capture_bytes = 0;
 
@@ -898,7 +1133,10 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
                 result.skip_reason = FrameSkipReason::Occluded;
                 return result;
             }
-            if (input.draws.size() > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1)
+            const UINT aux_slots = pipelines_.AuxiliarySlots();
+            const UINT extra_slots = aux_slots + pipelines_.HistorySrvs() + (pipelines_.has_linear_scene ? 3u : 0u);
+            const UINT atlas_limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 - extra_slots;
+            if (input.draws.size() > atlas_limit)
                 throw RenderError(RenderErrorCategory::Unsupported, "D3D12", "Render", "frame exceeds shader-visible descriptor capacity");
             index = swapchain_->GetCurrentBackBufferIndex();
             if (index >= FrameCount) throw RenderError(RenderErrorCategory::SubmissionFailure, "D3D12", "Render", "invalid backbuffer index");
@@ -917,7 +1155,24 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
             frame.mesh_refs.reserve(input.draws.size()); frame.texture_refs.reserve(input.draws.size());
             std::vector<glm::mat4> transforms;
             transforms.reserve(input.draws.size());
-            const auto camera = CameraMatrix(input.camera, input.extent);
+            auto camera = CameraMatrix(input.camera, input.extent);
+            if (pipelines_.has_color_history) UpdateTemporalUniforms(frame, input.camera, input.extent);
+            const glm::vec2 inverse_temporal_extent = pipelines_.has_color_history
+                ? glm::vec2(1.0f / input.extent.width, 1.0f / input.extent.height) : glm::vec2(0.0f);
+            const float delta = last_scene_time_ ? std::max(0.0f, input.animation_time_seconds - *last_scene_time_) : 0.0f;
+            // Iris smooth(id, frameTime, 5, 5) has a half-life of five 20 Hz ticks.
+            smooth_time = smooth_frame_time_ > 0.0f && delta > 0.0f
+                ? smooth_frame_time_ + (delta - smooth_frame_time_) * (1.0f - std::exp2(-delta / 0.25f))
+                : std::max(smooth_frame_time_, delta);
+            camera.view_rays[0].w = input.camera.near_plane;
+            camera.view_rays[1].w = input.camera.far_plane;
+            camera.view_rays[2].w = smooth_time;
+            const std::array<glm::vec4, 2> frame_constants{
+                glm::vec4(input.camera.position, 1.0f), glm::vec4(input.animation_time_seconds, input.render_distance_blocks, input.eye_sky_brightness, static_cast<float>(frame_counter_))};
+            static_assert(sizeof(frame_constants) == 8 * sizeof(float));
+            static_assert(sizeof(camera.view_rays) == 12 * sizeof(float));
+            const auto& pipeline_constants = input.pipeline_constants ? *input.pipeline_constants : pipelines_.frame_constants;
+            static_assert(sizeof(pipeline_constants) == 24 * sizeof(float));
             for (const auto& draw : input.draws) {
                 const auto mesh = meshes_.find(draw.mesh);
                 const auto texture = textures_.find(draw.texture);
@@ -936,20 +1191,28 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
                 diagnostic_->frame_mesh = frame.mesh_refs.front();
                 diagnostic_->frame_texture = frame.texture_refs.front();
             }
-            if (!input.draws.empty()) {
-                if (input.draws.size() > frame.srv_bindings.Capacity()) {
+            if (!input.draws.empty() || pipelines_.reads_aux_without_atlas || pipelines_.has_color_history || pipelines_.has_linear_scene) {
+                if (!frame.descriptors || input.draws.size() > frame.srv_bindings.Capacity()) {
                     SrvBindingCache bindings(SrvBindingCache::CapacityFor(frame.srv_bindings.Capacity(),
-                        input.draws.size(), D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1));
+                        input.draws.size(), atlas_limit));
                     D3D12_DESCRIPTOR_HEAP_DESC heap{};
                     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-                    heap.NumDescriptors = static_cast<UINT>(bindings.Capacity());
+                    heap.NumDescriptors = static_cast<UINT>(bindings.Capacity()) + extra_slots;
                     heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
                     ComPtr<ID3D12DescriptorHeap> replacement;
                     Check(device_->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&replacement)), "CreateDescriptorHeap(frame SRV)");
                     SYMOCRAFT_D3D12_NAME(replacement.Get(), L"Frame.TextureBindings[" + std::to_wstring(index) + L"]");
+                    for (UINT i = 0; i < aux_slots; ++i) {
+                        if (!auxiliary_[i].color) continue;
+                        auto view = replacement->GetCPUDescriptorHandleForHeapStart();
+                        view.ptr += (bindings.Capacity() + i) * srv_stride_;
+                        device_->CreateShaderResourceView(auxiliary_[i].color.Get(), nullptr, view);
+                    }
+                    if (pipelines_.has_history || pipelines_.has_color_history || pipelines_.has_linear_scene)
+                        WriteHistoryViews(replacement.Get(), static_cast<UINT>(bindings.Capacity()) + aux_slots);
                     if (diagnostic_) {
                         ++diagnostic_->srv_slots[index].heaps_created;
-                        diagnostic_->srv_slots[index].capacity = heap.NumDescriptors;
+                        diagnostic_->srv_slots[index].capacity = static_cast<UINT>(bindings.Capacity());
                     }
                     frame.descriptors.Swap(replacement);
                     frame.srv_bindings.Swap(bindings);
@@ -1009,7 +1272,7 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
                 SYMOCRAFT_D3D12_NAME(frame.screenshot.Get(), L"Readback.Screenshot[" + std::to_wstring(index) + L"]");
             }
             Check(frame.allocator->Reset(), "FrameAllocator.Reset");
-            Check(frame.commands->Reset(frame.allocator.Get(), pipelines_.mesh.Get()), "FrameCommands.Reset");
+            Check(frame.commands->Reset(frame.allocator.Get(), nullptr), "FrameCommands.Reset");
             auto* commands = frame.commands.Get();
             auto* buffer = backbuffers_[index].Get();
             const bool msaa = info_.actual_samples > 1;
@@ -1021,46 +1284,204 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
             auto dsv = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
             dsv.ptr += index * dsv_stride_;
             commands->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
-            constexpr float clear[]{0.529f, 0.808f, 0.922f, 1.0f};
-            commands->ClearRenderTargetView(rtv, clear, 0, nullptr);
-            commands->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-            const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(input.extent.width), static_cast<float>(input.extent.height), 0, 1};
-            const D3D12_RECT scissor{0, 0, static_cast<LONG>(input.extent.width), static_cast<LONG>(input.extent.height)};
-            commands->RSSetViewports(1, &viewport);
-            commands->RSSetScissorRects(1, &scissor);
-            commands->SetGraphicsRootSignature(pipelines_.root_signature.Get());
+            commands->ClearRenderTargetView(rtv, pipelines_.clear_color.data(), 0, nullptr);
+            commands->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, pipelines_.clear_depth, 0, 0, nullptr);
+            const auto set_extent = [&](Extent2D size) {
+                const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(size.width), static_cast<float>(size.height), 0, 1};
+                const D3D12_RECT scissor{0, 0, static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
+                commands->RSSetViewports(1, &viewport);
+                commands->RSSetScissorRects(1, &scissor);
+            };
+            set_extent(input.extent);
             if (frame.descriptors) {
                 ID3D12DescriptorHeap* heaps[]{frame.descriptors.Get()};
                 commands->SetDescriptorHeaps(1, heaps);
             }
-            commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            {
-                SYMOCRAFT_D3D12_REGION_IF(commands, "world", std::any_of(frame.mesh_refs.begin(), frame.mesh_refs.end(), [](const auto& mesh) { return mesh->vertices != 0; }));
+            auto active_target = Pipeline::Target::FrameColorDepth;
+            std::array<bool, 2> auxiliary_cleared{};
+            if (pipelines_.has_history && clear_history_) {
+                auto* first = history_.values[read_history_].Get();
+                auto to_write = Transition(first, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                commands->ResourceBarrier(1, &to_write);
+                constexpr float zero[4]{};
+                commands->ClearRenderTargetView(HistoryRtv(read_history_), zero, 0, nullptr);
+                auto to_read = Transition(first, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                commands->ResourceBarrier(1, &to_read);
+            }
+            const auto scene_target = pipelines_.has_linear_scene ? Pipeline::Target::LinearSceneDepth : Pipeline::Target::FrameColorDepth;
+            const auto scene_rtv = pipelines_.has_linear_scene ? LinearRtv(scene_target) : rtv;
+            auto* scene_color = pipelines_.has_linear_scene ? history_.linear[0].Get() : (msaa ? color_[index].Get() : buffer);
+            bool linear_scene_cleared = false;
+            bool opaque_saved = false;
+            bool scene_saved = false;
+            const auto snapshot = [&](ID3D12Resource* source, ID3D12Resource* destination, bool is_depth) {
+                const auto state = is_depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
+                // Depth snapshots retain every native sample. The consuming shader
+                // takes their minimum; the scene color is resolved only once.
+                const bool resolve_color = msaa && !is_depth;
+                const auto from = resolve_color ? D3D12_RESOURCE_STATE_RESOLVE_SOURCE : D3D12_RESOURCE_STATE_COPY_SOURCE;
+                const auto to = resolve_color ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_COPY_DEST;
+                constexpr auto readable = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                D3D12_RESOURCE_BARRIER barriers[]{Transition(source, state, from), Transition(destination, readable, to)};
+                commands->ResourceBarrier(2, barriers);
+                if (resolve_color) commands->ResolveSubresource(destination, 0, source, 0, destination->GetDesc().Format);
+                else commands->CopyResource(destination, source);
+                for (auto& barrier : barriers) std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+                commands->ResourceBarrier(2, barriers);
+            };
+            const auto bind_target = [&](Pipeline::Target target) {
+                if (target == active_target) return;
+                constexpr auto write = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                constexpr auto read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                if (active_target != Pipeline::Target::FrameColorDepth) {
+                    commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                    ID3D12Resource* previous;
+                    if (active_target == Pipeline::Target::ColorHistory)
+                        previous = history_.temporal_color[1 - read_history_].Get();
+                    else if (active_target == Pipeline::Target::History)
+                        previous = history_.values[1 - read_history_].Get();
+                    else if (Pipeline::IsLinearTarget(active_target))
+                        previous = history_.linear[LinearIndex(active_target)].Get();
+                    else previous = auxiliary_[AuxiliaryIndex(active_target)].color.Get();
+                    const auto barrier = Transition(previous, write, read);
+                    commands->ResourceBarrier(1, &barrier);
+                }
+                if (target == Pipeline::Target::FrameColorDepth) {
+                    commands->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+                    set_extent(input.extent);
+                } else if (Pipeline::IsLinearTarget(target)) {
+                    const bool scene = target == Pipeline::Target::LinearSceneDepth;
+                    const auto barrier = Transition(history_.linear[LinearIndex(target)].Get(), read, write);
+                    commands->ResourceBarrier(1, &barrier);
+                    const auto output = LinearRtv(target);
+                    commands->OMSetRenderTargets(1, &output, FALSE, scene ? &dsv : nullptr);
+                    set_extent(LinearIndex(target) < 2 ? input.extent : FilterExtent(input.extent));
+                    if (scene && !linear_scene_cleared) {
+                        commands->ClearRenderTargetView(output, pipelines_.clear_color.data(), 0, nullptr);
+                        linear_scene_cleared = true;
+                    }
+                } else if (target == Pipeline::Target::History || target == Pipeline::Target::ColorHistory) {
+                    const bool full_size = target == Pipeline::Target::ColorHistory;
+                    const auto next = 1u - read_history_;
+                    auto* image = full_size ? history_.temporal_color[next].Get() : history_.values[next].Get();
+                    const auto barrier = Transition(image, read, write);
+                    commands->ResourceBarrier(1, &barrier);
+                    const auto output = HistoryRtv((full_size && pipelines_.has_history ? 2u : 0u) + next);
+                    commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
+                    set_extent(full_size ? input.extent : Extent2D{1, 1});
+                } else {
+                    const auto target_index = AuxiliaryIndex(target);
+                    const auto& next = auxiliary_[target_index];
+                    const auto barrier = Transition(next.color.Get(), read, write);
+                    commands->ResourceBarrier(1, &barrier);
+                    commands->OMSetRenderTargets(1, &next.rtv, FALSE, &next.dsv);
+                    set_extent(next.extent);
+                    if (!auxiliary_cleared[target_index]) {
+                        commands->ClearRenderTargetView(next.rtv, next.clear_color.data(), 0, nullptr);
+                        commands->ClearDepthStencilView(next.dsv, D3D12_CLEAR_FLAG_DEPTH, next.clear_depth, 0, 0, nullptr);
+                        auxiliary_cleared[target_index] = true;
+                    }
+                }
+                active_target = target;
+            };
+            for (const auto& pass : pipelines_.passes) {
+                const bool accumulate = pass.binding == Pipeline::Binding::TemporalInputs;
+                const bool show_accumulated = pass.binding == Pipeline::Binding::TemporalPresent;
+                if ((pipelines_.has_history || pipelines_.has_color_history) && !scene_saved &&
+                    (pass.history_table || accumulate || (!opaque_saved && pass.target == scene_target && pass.alpha_over))) {
+                    bind_target(scene_target);
+                    commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                    if (!opaque_saved) {
+                        snapshot(depth_[index].Get(), history_.opaque_depth.Get(), true);
+                        opaque_saved = true;
+                    }
+                    if (pass.history_table || accumulate) {
+                        snapshot(depth_[index].Get(), history_.front_depth.Get(), true);
+                        snapshot(scene_color, history_.scene_color.Get(), false);
+                        scene_saved = true;
+                    }
+                    commands->OMSetRenderTargets(1, &scene_rtv, FALSE, &dsv);
+                }
+                if (accumulate) {
+                    bind_target(Pipeline::Target::FrameColorDepth);
+                    commands->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                    snapshot(msaa ? color_[index].Get() : buffer, history_.post_color.Get(), false);
+                }
+                bind_target(pass.target);
+                commands->SetPipelineState(pass.state.Get());
+                commands->SetGraphicsRootSignature(pass.root_signature.Get());
+                commands->SetGraphicsRoot32BitConstants(0, 8, frame_constants.data(), 16);
+                commands->SetGraphicsRoot32BitConstants(0, 12, camera.view_rays.data(), 24);
+                commands->SetGraphicsRoot32BitConstants(0, 24, pipeline_constants.data(), 36);
+                if (accumulate || show_accumulated) {
+                    const auto image = accumulate ? read_history_ : 1u - read_history_;
+                    auto table = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
+                    table.ptr += (frame.srv_bindings.Capacity() + aux_slots + (pipelines_.has_history ? 8u : 0u) + 5 * image) * srv_stride_;
+                    commands->SetGraphicsRootDescriptorTable(1, table);
+                    if (accumulate)
+                        commands->SetGraphicsRootConstantBufferView(2, frame.temporal_uniforms->GetGPUVirtualAddress());
+                } else {
+                    commands->SetGraphicsRoot32BitConstants(0, 2, glm::value_ptr(inverse_temporal_extent), 60);
+                }
+                if (const auto sampled = Pipeline::SampledTarget(pass.binding); sampled && frame.descriptors) {
+                    auto source = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
+                    source.ptr += (frame.srv_bindings.Capacity() + AuxiliaryIndex(*sampled)) * srv_stride_;
+                    commands->SetGraphicsRootDescriptorTable(Pipeline::UsesTextureArray(pass.binding) ? 2 : 1, source);
+                }
+                if (Pipeline::UsesFilterInputs(pass.binding)) {
+                    const UINT offset = pass.binding == Pipeline::Binding::ReducedColorA ? 1u :
+                                        pass.binding == Pipeline::Binding::ReducedColorB ? 2u : 0u;
+                    auto table = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
+                    table.ptr += (frame.srv_bindings.Capacity() + aux_slots + pipelines_.HistorySrvs() + offset) * srv_stride_;
+                    commands->SetGraphicsRootDescriptorTable(1, table);
+                }
+                if (pass.history_table) {
+                    auto table = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
+                    table.ptr += (frame.srv_bindings.Capacity() + aux_slots + 4 * read_history_) * srv_stride_;
+                    commands->SetGraphicsRootDescriptorTable(pass.history_table, table);
+                }
+                if (pass.input == Pipeline::Input::FullscreenTriangle) {
+                    SYMOCRAFT_D3D12_REGION(commands, pass.name.c_str());
+                    const glm::mat4 identity{1.0f};
+                    commands->SetGraphicsRoot32BitConstants(0, 16, glm::value_ptr(identity), 0);
+                    commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    commands->DrawInstanced(3, 1, 0, 0);
+                    ++result.statistics.draw_calls;
+                    result.statistics.drawn_vertices += 3;
+                    continue;
+                }
+                if (pass.input == Pipeline::Input::SelectionLines) {
+                    if (!frame.selection) continue;
+                    SYMOCRAFT_D3D12_REGION(commands, pass.name.c_str());
+                    commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                    const D3D12_VERTEX_BUFFER_VIEW vertices{frame.selection->GetGPUVirtualAddress(), sizeof(LineVertex3D) * 24, sizeof(LineVertex3D)};
+                    commands->SetGraphicsRoot32BitConstants(0, 16, glm::value_ptr(selection_camera), 0);
+                    commands->IASetVertexBuffers(0, 1, &vertices);
+                    commands->DrawInstanced(24, 1, 0, 0);
+                    ++result.statistics.draw_calls;
+                    result.statistics.drawn_vertices += 24;
+                    continue;
+                }
+                commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                SYMOCRAFT_D3D12_REGION_IF(commands, pass.name.c_str(), std::any_of(frame.mesh_refs.begin(), frame.mesh_refs.end(), [](const auto& mesh) { return mesh->vertices != 0; }));
                 for (std::size_t draw = 0; draw < frame.mesh_refs.size(); ++draw) {
                     const auto& mesh = *frame.mesh_refs[draw];
                     if (!mesh.vertices) continue;
                     const D3D12_VERTEX_BUFFER_VIEW vertices{mesh.buffer->GetGPUVirtualAddress(), mesh.bytes, sizeof(BlockVertex3D)};
-                    auto descriptor = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
-                    descriptor.ptr += draw * srv_stride_;
                     commands->SetGraphicsRoot32BitConstants(0, 16, glm::value_ptr(transforms[draw]), 0);
-                    commands->SetGraphicsRootDescriptorTable(1, descriptor);
+                    if (Pipeline::UsesTextureArray(pass.binding)) {
+                        auto descriptor = frame.descriptors->GetGPUDescriptorHandleForHeapStart();
+                        descriptor.ptr += draw * srv_stride_;
+                        commands->SetGraphicsRootDescriptorTable(1, descriptor);
+                    }
                     commands->IASetVertexBuffers(0, 1, &vertices);
                     commands->DrawInstanced(mesh.vertices, 1, 0, 0);
                     ++result.statistics.draw_calls;
                     result.statistics.drawn_vertices += mesh.vertices;
                 }
             }
-            if (frame.selection) {
-                SYMOCRAFT_D3D12_REGION(commands, "selection");
-                commands->SetPipelineState(pipelines_.selection.Get());
-                commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
-                const D3D12_VERTEX_BUFFER_VIEW vertices{frame.selection->GetGPUVirtualAddress(), sizeof(LineVertex3D) * 24, sizeof(LineVertex3D)};
-                commands->SetGraphicsRoot32BitConstants(0, 16, glm::value_ptr(selection_camera), 0);
-                commands->IASetVertexBuffers(0, 1, &vertices);
-                commands->DrawInstanced(24, 1, 0, 0);
-                ++result.statistics.draw_calls;
-                result.statistics.drawn_vertices += 24;
-            }
+            // The next command list can always start with the auxiliary color in its readable state.
+            bind_target(Pipeline::Target::FrameColorDepth);
             if (msaa) {
                 SYMOCRAFT_D3D12_REGION(commands, "resolve.msaa");
                 const auto resolve = Transition(color_[index].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
@@ -1105,6 +1526,14 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
             queue_->ExecuteCommandLists(1, lists);
             // Establish draw retirement even if Present or the subsequent Signal fails.
             frame.fence = Signal("Signal(frame draws)");
+            if (pipelines_.has_history || pipelines_.has_color_history) {
+                clear_history_ = false;
+                read_history_ ^= 1u;
+            }
+            if (pipelines_.has_color_history) previous_camera_ = input.camera;
+            last_scene_time_ = input.animation_time_seconds;
+            smooth_frame_time_ = smooth_time;
+            frame_counter_ = (frame_counter_ + 1u) % 720720u;
         }
 
 
@@ -1152,6 +1581,11 @@ void D3D12Backend::ReleaseSizeResources() noexcept {
     for (auto& resource : backbuffers_) resource.Reset();
     for (auto& resource : depth_) resource.Reset();
     for (auto& resource : color_) resource.Reset();
+    auxiliary_ = {};
+    history_ = {};
+    read_history_ = 0;
+    clear_history_ = true;
+    previous_camera_.reset();
 }
 
 void D3D12Backend::Resize(Extent2D extent) {
@@ -1165,6 +1599,8 @@ void D3D12Backend::Resize(Extent2D extent) {
             // Allocate replacements before touching the last accepted swapchain.
             auto depth = MakeDepth(extent);
             auto color = MakeColor(extent);
+            auto auxiliary = MakeAuxiliaryTargets(extent);
+            auto history = MakeHistoryResources(extent);
             WaitFor(last_submitted_, "Resize.Wait");
             for (auto& frame : frames_) {
                 Check(frame.allocator->Reset(), "Resize.Allocator.Reset");
@@ -1174,6 +1610,8 @@ void D3D12Backend::Resize(Extent2D extent) {
             irreversible_ = true;
             ReleaseSizeResources();
             depth_ = std::move(depth); color_ = std::move(color);
+            auxiliary_ = std::move(auxiliary);
+            history_ = std::move(history);
             Check(swapchain_->ResizeBuffers(FrameCount, extent.width, extent.height, StorageFormat, swap_flags_), "ResizeBuffers");
             CreateSizeResources(extent);
         }
@@ -1224,10 +1662,10 @@ void D3D12Backend::QuarantineNative() noexcept {
     holder.factory.Swap(factory_); holder.adapter.Swap(adapter_); holder.device.Swap(device_);
     holder.diagnostics.Swap(diagnostics_); holder.queue.Swap(queue_); holder.swapchain.Swap(swapchain_);
     holder.fence.Swap(fence_); holder.rtv_heap.Swap(rtv_heap_); holder.dsv_heap.Swap(dsv_heap_);
-    holder.pipelines.root_signature.Swap(pipelines_.root_signature);
-    holder.pipelines.mesh.Swap(pipelines_.mesh);
-    holder.pipelines.selection.Swap(pipelines_.selection);
+    holder.pipelines.passes.swap(pipelines_.passes);
     holder.backbuffers.swap(backbuffers_); holder.depth.swap(depth_); holder.color.swap(color_);
+    std::swap(holder.auxiliary, auxiliary_);
+    std::swap(holder.history, history_);
     holder.frames.swap(frames_); holder.meshes.swap(meshes_); holder.textures.swap(textures_);
     holder.upload_allocator.Swap(upload_allocator_); holder.upload_commands.Swap(upload_commands_);
     holder.pending_texture.Swap(pending_texture_); holder.pending_upload.Swap(pending_upload_);

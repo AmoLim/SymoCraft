@@ -13,6 +13,8 @@ import time
 from datetime import datetime, timezone
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from pipeline_assets import pipeline_payload
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
@@ -137,8 +139,8 @@ def verify(options):
         raise ValueError("Output directory must be new; prior evidence is never overwritten.")
     exe = package / "SymoCraft.exe"
     required = [exe, package / "assets/configs/blockFormats.yaml", package / "assets/textures/texture_atlas.png"]
-    required += [package / "assets/shaders/d3d12" / name for name in
-                 ("blocks.vs.dxil", "blocks.ps.dxil", "selection.vs.dxil", "selection.ps.dxil")]
+    shader_root = package / "assets/shaders/d3d12"
+    required += [shader_root / name for name in pipeline_payload(shader_root)]
     for item in required:
         if not item.is_file():
             raise ValueError("Missing candidate input: " + str(item))

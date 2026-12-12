@@ -18,12 +18,12 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
+from pipeline_assets import pipeline_payload
 ALLOWED = ROOT / "out" / "m3-t3"
 BINARY_SUFFIXES = {".exe", ".dll", ".lib", ".pdb", ".obj"}
 REQUIRED_FILES = {
     "SymoCraft.exe", "assets/configs/blockFormats.yaml", "assets/textures/texture_atlas.png",
-    "assets/shaders/d3d12/blocks.vs.dxil", "assets/shaders/d3d12/blocks.ps.dxil",
-    "assets/shaders/d3d12/selection.vs.dxil", "assets/shaders/d3d12/selection.ps.dxil",
 }
 
 
@@ -106,7 +106,10 @@ def read_package_manifest(directory: Path) -> dict:
     require(actual.keys() == declared.keys(), "Candidate file set differs from its manifest.")
     for key, entry in actual.items():
         require(entry == declared[key], f"Package hash/size/path mismatch: {entry['path']}")
-    require({item.casefold() for item in REQUIRED_FILES} <= declared.keys(), "Required package file is undeclared.")
+    pipeline_directory = "assets/shaders/d3d12"
+    payload = pipeline_payload(directory / pipeline_directory)
+    required = REQUIRED_FILES | {f"{pipeline_directory}/{name}" for name in payload}
+    require({item.casefold() for item in required} <= declared.keys(), "Required package file is undeclared.")
     if renderers == ["d3d12"]:
         require(not any(name.endswith(".glsl") or name == "licenses/glad-license.txt" for name in declared),
                 "Modern-only candidate contains legacy runtime payload.")
@@ -312,9 +315,12 @@ class Verification:
         require(self.manifest["success"], "Candidate verification failed; preserved in verification.json.")
 
     def run_faults(self, executable: Path) -> None:
+        shader_directory = "assets/shaders/d3d12"
+        shader = next(name for name in pipeline_payload(self.package / shader_directory) if name.endswith(".vs.dxil"))
+        shader_path = f"{shader_directory}/{shader}"
         faults = (
-            ("missing-dxil", "assets/shaders/d3d12/blocks.vs.dxil", None, 2, "asset-presence-preflight", "D3D12 missing, empty or inaccessible asset:"),
-            ("corrupt-dxil", "assets/shaders/d3d12/blocks.vs.dxil", b"This isolated fixture is not DXIL.\n", 3, "renderer-construction", "CreateGraphicsPipelineState(mesh) failed"),
+            ("missing-dxil", shader_path, None, 2, "asset-presence-preflight", "D3D12 missing, empty or inaccessible asset:"),
+            ("corrupt-dxil", shader_path, b"This isolated fixture is not DXIL.\n", 3, "renderer-construction", "CreateGraphicsPipelineState("),
             ("corrupt-atlas", "assets/textures/texture_atlas.png", b"This isolated fixture is not a PNG.\n", 3, "atlas-decode", "Cannot decode image:"),
             ("corrupt-block-configuration", "assets/configs/blockFormats.yaml", b"isolated_bad_mapping: [\n", 3, "block-configuration-parse", "Failed to load block configuration:"),
         )
@@ -341,12 +347,12 @@ class Verification:
             category = category_match.group(1) if category_match else None
             native_match = re.search(r"; native=([^;\r\n]*)", stderr)
             if name == "missing-dxil":
-                self.check("blocks.vs.dxil" in stderr and "Monitor size:" not in stdout, "Missing DXIL was not rejected before window creation.")
+                self.check(shader in stderr and "Monitor size:" not in stdout, "Missing DXIL was not rejected before window creation.")
             else:
                 self.check("[runtime] shutdown complete; exit_code=3" in stdout, "Runtime asset failure lacked its final cleanup marker.")
                 if name == "corrupt-dxil":
                     self.check("[renderer] D3D12 CreatePipelines:" in stderr and category == "InitializationFailure"
-                               and re.search(r"; native=0x[0-9A-Fa-f]{8}", stderr) is not None and "blocks.vs.dxil" in stderr,
+                               and re.search(r"; native=0x[0-9A-Fa-f]{8}", stderr) is not None and shader in stderr,
                                "Corrupt DXIL lacks backend, category, native code or source asset.")
                 else:
                     self.check("[renderer] backend=D3D12; device=NVIDIA GeForce RTX 5070 Ti;" in stdout and

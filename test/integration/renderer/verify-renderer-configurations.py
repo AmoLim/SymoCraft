@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
+from pipeline_assets import pipeline_payload
 from verification_common import (archive_destination, cache, capture, cmake_options, evidence_sources,
                                  identity, new_directory, read_log, require, tool_options,
                                  toolchain, utc_now, workspace_path, write_json)
@@ -48,7 +49,11 @@ def check_isolation(build, mode, options):
     for backend, present in enabled.items():
         require((targets[backend] in graph) == present, f"Wrong backend target: {backend}")
         staged = list(assets.rglob("*.glsl")) if backend == "opengl" else list((assets / backend).glob("*"))
-        require(len(staged) == ((4 if backend == "opengl" else 5) if present else 0), f"Wrong staged assets: {backend}: {staged}")
+        if backend == "d3d12" and present:
+            require({path.name for path in staged} == set(pipeline_payload(assets / backend)),
+                    f"Staged D3D12 assets differ from the pipeline inventory: {staged}")
+        else:
+            require(len(staged) == ((4 if backend == "opengl" else 5) if present else 0), f"Wrong staged assets: {backend}: {staged}")
     require(("symocraft_glad" in graph) == enabled["opengl"], "Unexpected GLAD dependency")
     if not enabled["vulkan"]:
         require(not any(k.startswith("SYMOCRAFT_VULKAN_") for k in configured), "Disabled Vulkan discovered SDK")
@@ -65,7 +70,7 @@ def check_isolation(build, mode, options):
 
 
 def sources():
-    return evidence_sources([ROOT / p for p in ("game", "cmake", "test", "assets/shaders/hlsl")],
+    return evidence_sources([ROOT / p for p in ("game", "cmake", "test", "assets/shaders/hlsl", "assets/pipelines/default")],
                             [ROOT / "CMakeLists.txt", ROOT / "scripts/package-d3d12-candidate.py"])
 
 

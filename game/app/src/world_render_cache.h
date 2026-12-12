@@ -1,10 +1,12 @@
 #pragma once
 
 #include "render_conversion.h"
+#include "scene_mesh_adapter.h"
 
 #include <symocraft/world/world.h>
 
 #include <map>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -42,19 +44,32 @@ public:
         std::size_t vertex_count = 0;
     };
 
-    explicit WorldRenderCache(MeshPort& port) : port_(port) {}
+    explicit WorldRenderCache(MeshPort& port, SceneMeshAdapter adapter = nullptr) : port_(port), adapter_(adapter) {}
     WorldRenderCache(const WorldRenderCache&) = delete;
     WorldRenderCache& operator=(const WorldRenderCache&) = delete;
     WorldRenderCache(WorldRenderCache&&) = delete;
     WorldRenderCache& operator=(WorldRenderCache&&) = delete;
 
     bool Accept(const World::WorldMeshRecord& record) {
+        return Accept(record, nullptr);
+    }
+
+    MeshCacheStatistics Synchronize(const World::VoxelWorld& world) {
+        world.VisitMeshes([this, &world](const auto& record) { Accept(record, &world); });
+        return TakeStatistics();
+    }
+
+private:
+    bool Accept(const World::WorldMeshRecord& record, const World::VoxelWorld* world) {
         auto found = entries_.find(record.identity);
         if (found != entries_.end() && found->second.accepted_revision == record.revision)
             return false;
 
         // Copy while the World callback borrow is valid; no caller span survives this call.
-        const auto owned = CopyRendererMesh(record.vertices);
+        // A live voxel query can only describe the revision that produced this publication.
+        if (adapter_ && record.revision != record.mesh_input_revision) return false;
+        if (adapter_ && !world) throw std::logic_error("Scene adapter requires the publishing world");
+        const auto owned = adapter_ ? adapter_(*world, record) : CopyRendererMesh(record.vertices);
         const auto next_statistics = Detail::AfterMeshAcceptance(
             statistics_, owned.vertices.size(), found == entries_.end());
         if (found != entries_.end()) {
@@ -77,11 +92,7 @@ public:
         return true;
     }
 
-    MeshCacheStatistics Synchronize(const World::VoxelWorld& world) {
-        world.VisitMeshes([this](const auto& record) { Accept(record); });
-        return TakeStatistics();
-    }
-
+public:
     [[nodiscard]] const Entry* Find(World::MeshIdentity identity) const noexcept {
         const auto found = entries_.find(identity);
         return found == entries_.end() ? nullptr : &found->second;
@@ -127,6 +138,7 @@ public:
 
 private:
     MeshPort& port_;
+    SceneMeshAdapter adapter_;
     std::map<World::MeshIdentity, Entry, Detail::MeshIdentityLess> entries_;
     MeshCacheStatistics statistics_;
 };

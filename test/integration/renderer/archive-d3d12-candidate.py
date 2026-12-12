@@ -44,7 +44,8 @@ def main():
                           and not any(part in {"CMakeScratch", "CompilerIdC", "CompilerIdCXX"} for part in p.parts))
     candidates.add(ROOT / "CMakeLists.txt")
     candidates.add(ROOT / "scripts/package-d3d12-candidate.py")
-    for scope in ("game", "cmake", "test/integration/renderer", "assets/shaders/hlsl"):
+    candidates.add(ROOT / "scripts/pipeline_assets.py")
+    for scope in ("game", "cmake", "test/integration/renderer", "assets/pipelines/default"):
         candidates.update(p for p in files(ROOT / scope) if "__pycache__" not in p.parts)
     output.mkdir(parents=True, exist_ok=False)
     records = []

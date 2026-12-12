@@ -5,6 +5,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]/"scripts"))
+from pipeline_assets import pipeline_payload
 from verification_common import (ROOT, capture, clean_environment, cli, evidence_sources, identity,
                                  load_json, new_directory, read_log, require, utc_now, workspace_path, write_json)
 
@@ -44,12 +45,13 @@ def main():
     original = evidence_sources([ROOT/p for p in ("game", "cmake", "test/integration/renderer")], [ROOT/"test/integration/CMakeLists.txt"])
     inputs = [identity(p) for p in (exe, build/"CMakeCache.txt", build/"build.ninja",
         build/"game/modules/renderer/symocraft_renderer.lib", build/"game/modules/renderer/symocraft_renderer_d3d12.lib")]
-    inputs.extend(identity(p) for p in sorted((build/"bin/assets/shaders/d3d12").glob("*.dxil")))
+    shader_root = build/"bin/assets/shaders/d3d12"
+    inputs.extend(identity(shader_root/name) for name in pipeline_payload(shader_root))
     write_json(output/"source-inputs.json", original)
     result = {"status": "running", "started_utc": utc_now(), "inputs": inputs, "cases": [], "performance_acceptance": False}
     try:
         for mode in MODES:
-            arguments = [mode, build/"bin/assets/shaders/d3d12", output/mode]
+            arguments = [mode, shader_root, output/mode]
             case = {"mode": mode, "command": list(map(str, [exe, *arguments]))}; result["cases"].append(case)
             case["process"] = capture(exe, arguments, output, output/(mode+".stdout.log"), output/(mode+".stderr.log"), 30, clean_environment())
             write_json(output/"result.json", result)

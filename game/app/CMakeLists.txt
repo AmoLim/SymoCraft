@@ -2,7 +2,8 @@ add_library(symocraft_startup STATIC src/startup_options.cpp)
 target_compile_features(symocraft_startup PUBLIC cxx_std_20)
 target_compile_options(symocraft_startup PRIVATE /W4 /utf-8)
 
-add_library(symocraft_app_render_data STATIC src/world_render_cache.cpp src/render_conversion.cpp src/benchmark_scenario.cpp)
+add_library(symocraft_app_render_data STATIC src/world_render_cache.cpp src/render_conversion.cpp
+    src/scene_mesh_adapter.cpp src/eye_skylight.cpp src/benchmark_scenario.cpp)
 target_link_libraries(symocraft_app_render_data PUBLIC symocraft_renderer_api symocraft_world
     symocraft_assets symocraft_simulation)
 target_compile_options(symocraft_app_render_data PRIVATE /W4 /utf-8)
@@ -12,7 +13,7 @@ if(NOT SYMOCRAFT_BUILD_GAME)
     return()
 endif()
 
-add_library(symocraft_application STATIC src/application.cpp src/game_renderer.cpp src/game_entry.cpp)
+add_library(symocraft_application STATIC src/application.cpp src/game_renderer.cpp src/game_entry.cpp src/renderer_setup.cpp)
 add_library(symocraft_app_runtime ALIAS symocraft_application)
 target_compile_features(symocraft_application PRIVATE cxx_std_20)
 target_compile_options(symocraft_application PRIVATE /W4 /utf-8)
@@ -27,6 +28,8 @@ if(TARGET symocraft_renderer_legacy_opengl)
     target_compile_definitions(symocraft_application PRIVATE SYMOCRAFT_APP_OPENGL=1)
 endif()
 if(TARGET symocraft_renderer_d3d12)
+    add_dependencies(SymoCraft symocraft_default_pipeline_assets)
+    target_link_libraries(symocraft_application PRIVATE symocraft_pipeline_contract)
     target_compile_definitions(symocraft_application PRIVATE SYMOCRAFT_APP_D3D12=1)
     # Candidate provenance has stricter scope than ordinary preset builds.
     cmake_path(IS_PREFIX SYMOCRAFT_REPOSITORY_ROOT "${PROJECT_BINARY_DIR}" NORMALIZE in_repository)

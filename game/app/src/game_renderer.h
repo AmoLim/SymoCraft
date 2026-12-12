@@ -28,7 +28,6 @@ struct GameFrame {
 
 WindowMode SelectWindowMode(const StartupOptions& options);
 void AttachRendererContext(Window& window, const StartupOptions& options);
-bool CheckRendererAssets(const StartupOptions& options, std::ostream& errors);
 
 // One gameplay loop; this adapter contains only the transitional rendering differences.
 class GameRenderer final {
@@ -46,9 +45,11 @@ public:
     void ReleaseWorld(std::uint64_t identity);
     void Resize();
     GameFrame Render(std::uint64_t frame_id, const Simulation::PlayerView& camera,
-                     std::optional<glm::vec3> selection, bool screenshot = false);
+                     std::optional<glm::vec3> selection, bool screenshot = false, float animation_time_seconds = 0.0f,
+                     float render_distance_blocks = 160.0f, float eye_sky_brightness = 1.0f);
     void Capture(std::uint64_t frame_id, const Simulation::PlayerView& camera,
-                 std::optional<glm::vec3> selection, const std::filesystem::path& path);
+                 std::optional<glm::vec3> selection, const std::filesystem::path& path, float animation_time_seconds = 0.0f,
+                     float render_distance_blocks = 160.0f, float eye_sky_brightness = 1.0f);
     ShutdownReport Shutdown();
 
 private:

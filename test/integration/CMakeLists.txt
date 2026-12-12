@@ -42,7 +42,7 @@ if(TARGET symocraft_renderer)
 endif()
 if(TARGET symocraft_renderer_d3d12 OR TARGET symocraft_renderer_vulkan)
     symocraft_test_executable(renderer_draw_window_probe renderer/draw_window_probe.cpp
-        symocraft_app_runtime symocraft_startup symocraft_renderer symocraft_platform symocraft_telemetry symocraft_assets symocraft_simulation)
+        symocraft_app_runtime symocraft_startup symocraft_renderer symocraft_platform symocraft_telemetry symocraft_assets symocraft_simulation symocraft_pipeline_contract)
     target_include_directories(renderer_draw_window_probe PRIVATE
         "${SYMOCRAFT_REPOSITORY_ROOT}/game/app/src"
         "${SYMOCRAFT_REPOSITORY_ROOT}/game/modules/platform/src/graphics_bridge")
@@ -50,7 +50,7 @@ if(TARGET symocraft_renderer_d3d12 OR TARGET symocraft_renderer_vulkan)
     set_target_properties(renderer_draw_window_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_dependencies(renderer_draw_window_probe SymoCraft)
     symocraft_test_executable(renderer_layer_summary_gpu_probe renderer/layer_summary_gpu_probe.cpp
-        symocraft_renderer symocraft_platform symocraft_assets)
+        symocraft_renderer symocraft_platform symocraft_assets symocraft_pipeline_contract)
     set_target_properties(renderer_layer_summary_gpu_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_dependencies(renderer_layer_summary_gpu_probe SymoCraft)
     # Explicit hardware verification only; not part of unattended CTest.
@@ -87,8 +87,13 @@ if(TARGET symocraft_renderer_vulkan)
     # Real windows/GPU diagnostics are executed explicitly, not by unattended CTest.
 endif()
 if(TARGET symocraft_renderer_d3d12)
+    # Run explicitly on a hardware device with a visible window.
+    symocraft_test_executable(shore_reflection_probe pipeline/shore_reflection.cpp
+        symocraft_renderer symocraft_platform symocraft_assets symocraft_pipeline_contract)
+    set_target_properties(shore_reflection_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_dependencies(shore_reflection_probe SymoCraft)
     symocraft_test_executable(renderer_d3d12_srv_cache_gpu_probe renderer/d3d12_srv_cache_gpu_probe.cpp
-        symocraft_renderer symocraft_platform symocraft_assets)
+        symocraft_renderer symocraft_platform symocraft_assets symocraft_pipeline_contract)
     target_include_directories(renderer_d3d12_srv_cache_gpu_probe PRIVATE
         "${SYMOCRAFT_REPOSITORY_ROOT}/game/modules/renderer/src/backend/d3d12")
     target_compile_definitions(renderer_d3d12_srv_cache_gpu_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -118,7 +123,7 @@ if(TARGET symocraft_renderer_d3d12)
     target_compile_definitions(renderer_d3d12_fault_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_sources(renderer_d3d12_fault_probe PRIVATE "${SYMOCRAFT_REPOSITORY_ROOT}/cmake/windows-utf8.manifest")
     symocraft_test_executable(renderer_d3d12_backend_smoke
-        renderer/d3d12_backend_smoke.cpp symocraft_renderer symocraft_platform
+        renderer/d3d12_backend_smoke.cpp symocraft_renderer symocraft_platform symocraft_pipeline_contract
         symocraft_assets symocraft_foundation symocraft_stb_headers)
     target_include_directories(renderer_d3d12_backend_smoke PRIVATE
         "${SYMOCRAFT_REPOSITORY_ROOT}/game/modules/platform/src")

@@ -27,7 +27,7 @@ function(symocraft_test_executable target source)
 endfunction()
 
 if(TARGET symocraft_foundation)
-    foreach(module IN ITEMS foundation assets ecs world simulation telemetry platform app profiling)
+    foreach(module IN ITEMS foundation assets pipeline ecs world simulation telemetry platform app profiling)
         add_subdirectory("unit/${module}")
     endforeach()
     if(TARGET symocraft_renderer)

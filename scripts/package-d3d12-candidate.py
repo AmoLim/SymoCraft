@@ -16,6 +16,8 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pipeline_assets import pipeline_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOT = ROOT / "out" / "m3-t3"
@@ -24,11 +26,10 @@ SOURCE_TREES = (
     "vendor/yaml-cpp", "vendor/glad", "vendor/KHR", "vendor/fast_noise_lite",
 )
 ARTIFACT_PATHS = (
-    "bin/SymoCraft.exe", "bin/assets/shaders/d3d12/blocks.vs.dxil",
-    "bin/assets/shaders/d3d12/blocks.ps.dxil", "bin/assets/shaders/d3d12/selection.vs.dxil",
-    "bin/assets/shaders/d3d12/selection.ps.dxil", "CMakeCache.txt", "build.ninja",
+    "bin/SymoCraft.exe", "CMakeCache.txt", "build.ninja",
     "CMakeFiles/rules.ninja", "compile_commands.json", "cmake_install.cmake",
-    "game/app/cmake_install.cmake", "game/modules/renderer/cmake_install.cmake",
+    "game/cmake_install.cmake", "game/app/cmake_install.cmake",
+    "game/pipelines/default/cmake_install.cmake", "game/modules/renderer/cmake_install.cmake",
 )
 ASSETS = (
     "configs/blockFormats.yaml", "shaders/vs_BlockShader.glsl", "shaders/fs_BlockShader.glsl",
@@ -92,7 +93,8 @@ def assert_identity(path: Path, expected: dict, description: str) -> None:
 
 
 def production_inputs() -> list[dict]:
-    files = {ROOT / "CMakeLists.txt", ROOT / "vendor/robin_hood.h", Path(__file__).resolve()}
+    files = {ROOT / "CMakeLists.txt", ROOT / "vendor/robin_hood.h", Path(__file__).resolve(),
+             Path(__file__).with_name("pipeline_assets.py")}
     for name in SOURCE_TREES:
         directory = ROOT / name
         if not directory.is_dir() or is_reparse(directory):
@@ -227,8 +229,8 @@ def package(build: Path, output: Path, cache: dict, tools: list[dict], artifacts
     assert_identity(executable, artifacts[0], "Installed game executable")
     require_x64(executable)
     for shader in artifacts:
-        if shader["path"].endswith(".dxil"):
-            assert_identity(output / shader["path"][4:], shader, "Installed shader")
+        if shader["path"].startswith("bin/assets/shaders/d3d12/"):
+            assert_identity(output / shader["path"][4:], shader, "Installed pipeline asset")
     opengl = cache.get("SYMOCRAFT_RENDER_OPENGL", "ON") == "ON"
     for asset in ASSETS:
         if not opengl and asset.endswith(".glsl"):
@@ -322,7 +324,7 @@ candidates are for this developer's local diagnosis only, not external
 redistribution. Use the Release candidate for portable review.
 
 provenance/candidate-build-identities.json binds the actual successful production
-link, executable, four shaders, selected production source trees, and build tools.
+link, executable, pipeline assets, selected production source trees, and build tools.
 Builder paths are provenance only, not runtime lookup paths. dependencies.json
 and import logs record actual static imports, not a clean-machine runtime test or
 a complete dynamic driver dependency inventory. Package hashes are relative.
@@ -375,7 +377,9 @@ def main() -> int:
         ("CMake", cache["CMAKE_COMMAND"]), ("Ninja", cache["CMAKE_MAKE_PROGRAM"]),
         ("MSVC", cache["CMAKE_CXX_COMPILER"]), ("Dumpbin", dumpbin),
         ("DXC-build-only", cache["SYMOCRAFT_DXC"]), ("Python-build-only", sys.executable))]
-    artifacts = [file_identity(build / relative, relative) for relative in ARTIFACT_PATHS]
+    shader_root = "bin/assets/shaders/d3d12"
+    pipeline = [f"{shader_root}/{name}" for name in pipeline_payload(build / shader_root)]
+    artifacts = [file_identity(build / relative, relative) for relative in (*ARTIFACT_PATHS, *pipeline)]
     if args.record_build_identity:
         if args.output_directory:
             parser.error("--record-build-identity does not install or accept an output directory.")

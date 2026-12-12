@@ -1,7 +1,9 @@
 #include "application.h"
+#include "renderer_setup.h"
 #include "application_probe.h"
 #include "benchmark_scenario.h"
 #include "game_renderer.h"
+#include "eye_skylight.h"
 #include "startup_options.h"
 #include <symocraft/assets/asset_paths.h>
 #include <symocraft/assets/image.h>
@@ -71,7 +73,14 @@ namespace SymoCraft::Application {
                 world.report["scene"] = TestScene::Describe();
                 world.report["scene_digest"] = world.instance->Digest();
             } else {
-                world.pose = {"spawn", world.instance->FindSpawn(), -90.0f, 0.0f};
+                if (options.checkpoint == RiverShadowCheckpoint) {
+                    // Body center on the natural grass bank. The camera sits 0.65 blocks higher.
+                    world.pose = {RiverShadowCheckpoint, {24.5f, 96.9f, 15.5f}, -131.0f, -8.0f};
+                } else if (options.checkpoint == RiverSunbeamsCheckpoint) {
+                    world.pose = {RiverSunbeamsCheckpoint, {-51.5f, 93.9f, -24.5f}, -38.7f, 2.7f};
+                } else {
+                    world.pose = {"spawn", world.instance->FindSpawn(), -90.0f, 0.0f};
+                }
                 world.report["scene"]["name"] = "terrain";
                 world.report["scene_digest"] = world.report["terrain_digest"].as<std::string>();
             }
@@ -253,6 +262,8 @@ namespace SymoCraft::Application {
         auto& world = *state.world;
         const auto& options = state.options;
         double previous_frame_time = Window::Time();
+        double animation_time_seconds = 0.0;
+        AppRendering::EyeSkylight eye_skylight;
         bool paused = false, paused_minimized = false;
         unsigned rendered_frames = 0;
         std::uint64_t next_frame_id = 1;
@@ -299,7 +310,8 @@ namespace SymoCraft::Application {
                 previous_frame_time = current_frame_time;
                 window.WaitEvents(0.05); continue;
             }
-            if (!state.scenario && (paused || state.input.focus_lost)) {
+            const bool resuming = !state.scenario && (paused || state.input.focus_lost);
+            if (resuming) {
                 state.debug.Pause();
                 state.input.Clear(); state.pointers.clear(); window.ResetInput();
                 state.session->Pause(); state.session->Resume();
@@ -309,6 +321,7 @@ namespace SymoCraft::Application {
             }
             paused = false;
             const double delta = current_frame_time - previous_frame_time;
+            if (!resuming) animation_time_seconds += delta;
             previous_frame_time = current_frame_time;
             if (state.input.Down(Key::Escape)) { window.Close(); state.input.Clear(); break; }
             Simulation::AdvanceInput intent;
@@ -345,7 +358,11 @@ namespace SymoCraft::Application {
             if (next_frame_id == (std::numeric_limits<std::uint64_t>::max)())
                 throw std::overflow_error("game frame identity exhausted");
             const auto view = Simulation::DeriveView(result.pose, result.lens, window.GetAspectRatio());
-            const auto frame = state.renderer->Render(next_frame_id++, view, Selection(result));
+            const float sky_brightness = state.renderer->Backend() == Rendering::Backend::D3D12 ?
+                eye_skylight.Update(world, view.position, resuming ? 0.0 : delta, rebuilt_chunks != 0) : 1.0f;
+            constexpr float render_distance = static_cast<float>(World::chunk_radius * k_chunk_length);
+            const auto frame = state.renderer->Render(next_frame_id++, view, Selection(result), false,
+                                                      static_cast<float>(animation_time_seconds), render_distance, sky_brightness);
             const auto present_end = Clock::now();
             if (state.renderer->Modern()) {
                 SYMOCRAFT_PROFILE_PLOT("renderer.draw [calls per frame]", frame.result.statistics.draw_calls);
