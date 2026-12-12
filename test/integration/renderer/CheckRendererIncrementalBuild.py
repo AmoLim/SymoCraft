@@ -59,8 +59,8 @@ def assert_app(counts, actual, expected):
 
 def shader_counts(log):
     normalized = log.replace("\\", "/")
-    return {"dxil": len(re.findall(r"Compiling D3D12 [\w-]+\.(?:vs|ps) Shader Model 6\.0", normalized)),
-            "spirv": len(re.findall(r"Generating [^\r\n]*shaders/vulkan/(?:blocks|selection)\.(?:vs|ps)\.spv", normalized))}
+    return {"dxil": len(re.findall(r"Compiling D3D12 [\w-]+\.(?:vs|(?:ms\.)?ps)(?:\.dxil)? Shader Model 6\.0", normalized)),
+            "spirv": len(re.findall(r"Generating [^\r\n]*shaders/vulkan/(?:blocks|selection|character)\.(?:vs|ps)\.spv", normalized))}
 
 
 def check_probe(name, log, counts, actual_app, public_app, cache_app, has_cache_tests, expected_shaders=None):
@@ -114,7 +114,9 @@ def verify(args):
         result["baseline_compilations"] = len(re.findall(r"Building (?:C|CXX) object", baseline, re.I))
         require(result["baseline_compilations"] == 0, "The initial build was not settled. Rerun after production changes finish.")
         targets, sources = tsv("renderer-targets.tsv"), tsv("production-sources.tsv")
-        data_sources = ["game/app/src/world_render_cache.cpp", "game/app/src/render_conversion.cpp"]
+        data_sources = ["game/app/src/" + name for name in (
+            "world_render_cache.cpp", "render_conversion.cpp", "scene_mesh_adapter.cpp",
+            "eye_skylight.cpp", "character_pose.cpp", "demo_overlay.cpp")]
         if any(x["target"] == "symocraft_app_render_data" and x["file"] == "game/app/src/benchmark_scenario.cpp" for x in sources):
             data_sources.append("game/app/src/benchmark_scenario.cpp")
         data = production_target(targets, sources, "symocraft_app_render_data", "STATIC_LIBRARY", data_sources)
@@ -149,11 +151,13 @@ def verify(args):
             directory = "assets/pipelines/default"
             plan = json.loads((ROOT / directory / "pipeline.json").read_text(encoding="utf-8"))
             stages = {(p[stage], stage) for p in plan["passes"] for stage in ("vs", "ps")}
+            stages.update((p["ps"], "ms.ps") for p in plan["passes"]
+                          if p["binding"] in {"composite_inputs", "frame_history_inputs", "temporal_inputs"})
             counts = Counter(plan["programs"][program]["source"] for program, _ in stages)
             counts.update({include: len(stages) for include in plan["includes"]})
             probe_shaders(directory, "dxil", counts)
         if vulkan:
-            probe_shaders("assets/shaders/hlsl", "spirv", {"blocks.hlsl": 2, "selection.hlsl": 2, "draw_constants.hlsli": 4})
+            probe_shaders("assets/shaders/hlsl", "spirv", {"blocks.hlsl": 2, "selection.hlsl": 2, "character.hlsl": 2, "draw_constants.hlsli": 6})
         for name, relative in probes:
             record = {"probe": name, "header": relative, "status": "running", "compiled_owners": None, "compiled_app_sources": [], "compiled_shaders": 0, "relinked_public_consumer": False}
             result["probes"].append(record)

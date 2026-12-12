@@ -1,6 +1,7 @@
 #pragma once
 
 #include "symocraft/scene/mesh.h"
+#include "symocraft/scene/character_mesh.h"
 
 #include <array>
 #include <chrono>
@@ -66,6 +67,7 @@ namespace Detail {
 class ResourceRegistry;
 struct MeshTag;
 struct TextureArrayTag;
+struct CharacterMeshTag;
 }
 
 template <class Tag>
@@ -87,6 +89,14 @@ private:
 
 using MeshHandle = ResourceHandle<Detail::MeshTag>;
 using TextureArrayHandle = ResourceHandle<Detail::TextureArrayTag>;
+using CharacterMeshHandle = ResourceHandle<Detail::CharacterMeshTag>;
+
+struct CharacterDraw {
+    CharacterMeshHandle mesh;
+    glm::mat4 object_transform{1.0f};
+    // Clip-space geometry for the application's small demo overlay.
+    bool screen_space = false;
+};
 
 struct MeshDraw {
     MeshHandle mesh;
@@ -114,6 +124,7 @@ struct FrameInput {
     float render_distance_blocks = 160.0f;
     // Normalized sky light reaching the camera's voxel.
     float eye_sky_brightness = 1.0f;
+    std::span<const CharacterDraw> characters;
 };
 
 enum class FrameStatus { Presented, Skipped };

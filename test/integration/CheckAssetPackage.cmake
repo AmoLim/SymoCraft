@@ -18,14 +18,15 @@ if(TEST_RENDERER STREQUAL "d3d12")
     math(EXPR last "${shaders} - 1")
     foreach(i RANGE 0 ${last})
         string(JSON shader MEMBER "${identity}" binary_sha256 ${i})
-        if(NOT shader MATCHES "^[A-Za-z0-9_-]+[.](vs|ps)[.]dxil$")
+        if(NOT shader MATCHES "^[A-Za-z0-9_-]+[.](vs|(ms[.])?ps)[.]dxil$")
             message(FATAL_ERROR "Unexpected shader filename in pipeline identity: ${shader}")
         endif()
         list(APPEND SYMOCRAFT_REQUIRED_ASSETS "${shader_directory}/${shader}")
     endforeach()
 elseif(TEST_RENDERER STREQUAL "vulkan")
     list(APPEND SYMOCRAFT_REQUIRED_ASSETS shaders/vulkan/blocks.vs.spv shaders/vulkan/blocks.ps.spv
-        shaders/vulkan/selection.vs.spv shaders/vulkan/selection.ps.spv)
+        shaders/vulkan/selection.vs.spv shaders/vulkan/selection.ps.spv
+        shaders/vulkan/character.vs.spv shaders/vulkan/character.ps.spv)
 endif()
 
 foreach(required IN ITEMS GAME_EXECUTABLE SOURCE_ASSETS PROBE_PARENT)

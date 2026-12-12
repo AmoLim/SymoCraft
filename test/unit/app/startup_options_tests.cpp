@@ -42,6 +42,17 @@ int main() {
         Reject({"--check-assets", "--sky", "day", "--renderer", "vulkan"});
         Reject({"--check-assets", "--sky", "unknown"});
         Reject({"--check-assets", "--sky", "day", "--seed", "12"});
+        Require(Parse({"--npc-scene", "contest"}).npc_scene == "contest");
+        Require(Parse({"--npc-scene", "demo"}).npc_scene == "demo");
+        Require(Parse({"--npc-scene", "demo", "--renderer", "vulkan"}).seed == 424242u);
+        Reject({"--npc-scene", "demo", "--renderer", "opengl"});
+        Reject({"--npc-scene", "demo", "--profile-scenario", "static"});
+        Require(Parse({"--npc-scene", "independent", "--smoke-frames", "60"}).seed == 424242u);
+        Require(Parse({"--npc-scene", "demo", "--sky", "sunset"}).sky_preset == "sunset");
+        Reject({"--npc-scene", "unknown"});
+        Reject({"--npc-scene", "contest", "--renderer", "opengl"});
+        Reject({"--npc-scene", "contest", "--profile-scenario", "static"});
+        Reject({"--npc-scene", "contest", "--world-summary"});
         for (const auto name : {"static", "walk", "edit"}) {
             const auto scenario = Parse({"--profile-scenario", name});
             Require(scenario.profile_scenario == name && scenario.scenario_seconds == 60);

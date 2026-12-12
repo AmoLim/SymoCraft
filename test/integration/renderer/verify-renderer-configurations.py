@@ -53,7 +53,7 @@ def check_isolation(build, mode, options):
             require({path.name for path in staged} == set(pipeline_payload(assets / backend)),
                     f"Staged D3D12 assets differ from the pipeline inventory: {staged}")
         else:
-            require(len(staged) == ((4 if backend == "opengl" else 5) if present else 0), f"Wrong staged assets: {backend}: {staged}")
+            require(len(staged) == ((4 if backend == "opengl" else 7) if present else 0), f"Wrong staged assets: {backend}: {staged}")
     require(("symocraft_glad" in graph) == enabled["opengl"], "Unexpected GLAD dependency")
     if not enabled["vulkan"]:
         require(not any(k.startswith("SYMOCRAFT_VULKAN_") for k in configured), "Disabled Vulkan discovered SDK")

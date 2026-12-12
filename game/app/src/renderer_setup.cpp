@@ -45,7 +45,8 @@ bool CheckRendererAssets(const StartupOptions& options, std::ostream& errors) {
         const auto directory = ShaderDirectory(options);
         std::set<std::filesystem::path> shaders;
         if (vulkan) {
-            shaders = {"blocks.vs.spv", "blocks.ps.spv", "selection.vs.spv", "selection.ps.spv"};
+            shaders = {"blocks.vs.spv", "blocks.ps.spv", "selection.vs.spv", "selection.ps.spv",
+                       "character.vs.spv", "character.ps.spv"};
         }
 #ifdef SYMOCRAFT_APP_D3D12
         else {

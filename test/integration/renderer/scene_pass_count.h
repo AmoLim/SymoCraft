@@ -17,7 +17,8 @@ inline PassCounts ReadPassCounts(const std::filesystem::path& shader_root) {
         return pass.input == Pipeline::Input::SceneMeshes;
     };
     if (std::none_of(plan.passes.begin(), plan.passes.end(), [&](const auto& pass) {
-            return is_scene(pass) && pass.target == Pipeline::Target::FrameColorDepth;
+            return is_scene(pass) && (pass.target == Pipeline::Target::FrameColorDepth ||
+                                      pass.target == Pipeline::Target::LinearSceneDepth);
         }))
         throw std::runtime_error("Expected a scene pass drawing to the presented frame");
     const auto is_fullscreen = [](const Pipeline::Pass& pass) {

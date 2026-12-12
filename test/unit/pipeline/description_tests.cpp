@@ -58,6 +58,11 @@ private:
 
 int main() try {
     ManifestFixture fixture;
+    const auto actors = fixture.Load("pass actors character_meshes a.vs a.ps none frame_color_depth less_write back\n");
+    if (actors.passes.at(0).input != Pipeline::Input::CharacterMeshes)
+        throw std::runtime_error("Character vertex input was not preserved");
+    fixture.Reject("pass actors character_meshes a.vs a.ps texture_array frame_color_depth less_write back\n",
+                   "Character meshes require");
     const auto basic = fixture.Load(lines);
     if (basic.passes.size() != 1 || basic.passes.front().target != Pipeline::Target::FrameColorDepth ||
         basic.passes.front().blend != Pipeline::Blend::Opaque)

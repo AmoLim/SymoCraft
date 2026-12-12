@@ -46,6 +46,7 @@
     "mirrored_bank": {"source": "blocks.hlsl", "vs": "ReflectedVS"},
     "terrain": {"source": "blocks.hlsl", "ps": "TerrainPS"},
     "river_surface": {"source": "blocks.hlsl", "vs": "WaterVS", "ps": "WaterPS"},
+    "character": {"source": "character.hlsl", "vs": "VSMain", "ps": "PSMain"},
     "selection": {"source": "selection.hlsl", "vs": "VSMain", "ps": "PSMain"}
   },
   "passes": [
@@ -75,6 +76,8 @@
      "target": "color_history", "depth": "disabled", "cull": "none"},
     {"name": "color_display", "input": "fullscreen_triangle", "vs": "temporal", "ps": "temporal_present", "binding": "temporal_present",
      "target": "frame_color_depth", "depth": "disabled", "cull": "none"},
+    {"name": "characters", "input": "character_meshes", "vs": "character", "ps": "character", "binding": "none",
+     "target": "frame_color_depth", "depth": "less_write", "cull": "back"},
     {"name": "selection", "input": "selection_lines", "vs": "selection", "ps": "selection", "binding": "none",
      "target": "frame_color_depth", "depth": "less_write", "cull": "none"},
     {"name": "scene_history", "input": "fullscreen_triangle", "vs": "air_composite", "ps": "scene_history", "binding": "frame_history_inputs",

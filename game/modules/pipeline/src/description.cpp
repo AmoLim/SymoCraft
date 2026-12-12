@@ -132,6 +132,7 @@ Description LoadDescription(const std::filesystem::path& shader_root) {
         pass.vertex_shader = vertex;
         pass.pixel_shader = pixel;
         if (input == "scene_meshes") pass.input = Input::SceneMeshes;
+        else if (input == "character_meshes") pass.input = Input::CharacterMeshes;
         else if (input == "selection_lines") pass.input = Input::SelectionLines;
         else if (input == "fullscreen_triangle") pass.input = Input::FullscreenTriangle;
         else fail("Unsupported geometry input: " + input);
@@ -149,6 +150,8 @@ Description LoadDescription(const std::filesystem::path& shader_root) {
         else if (binding == "display_inputs") pass.binding = Binding::DisplayInputs;
         else if (binding == "none") pass.binding = Binding::None;
         else fail("Unsupported resource binding: " + binding);
+        if (pass.input == Input::CharacterMeshes && pass.binding != Binding::None)
+            fail("Character meshes require vertex colors and no sampled resources");
         if (pass.input == Input::SelectionLines && UsesTextureArray(pass.binding))
             fail("Selection lines do not supply a texture array");
         if (pass.input == Input::FullscreenTriangle && UsesTextureArray(pass.binding))

@@ -1,9 +1,13 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing upstream code through ec5f023abf65875b086d9196f63f38276e038f97: MIT (LICENSE-MIT).
+# Modified 2026-11-21: the project licensing install block below is Apache-2.0.
 add_library(symocraft_startup STATIC src/startup_options.cpp)
 target_compile_features(symocraft_startup PUBLIC cxx_std_20)
 target_compile_options(symocraft_startup PRIVATE /W4 /utf-8)
 
 add_library(symocraft_app_render_data STATIC src/world_render_cache.cpp src/render_conversion.cpp
-    src/scene_mesh_adapter.cpp src/eye_skylight.cpp src/benchmark_scenario.cpp)
+    src/scene_mesh_adapter.cpp src/eye_skylight.cpp src/benchmark_scenario.cpp
+    src/character_pose.cpp src/demo_overlay.cpp)
 target_link_libraries(symocraft_app_render_data PUBLIC symocraft_renderer_api symocraft_world
     symocraft_assets symocraft_simulation)
 target_compile_options(symocraft_app_render_data PRIVATE /W4 /utf-8)
@@ -84,13 +88,35 @@ target_compile_options(SymoCraft PRIVATE /W4 /utf-8)
 target_sources(SymoCraft PRIVATE "${SYMOCRAFT_REPOSITORY_ROOT}/cmake/windows-utf8.manifest")
 symocraft_stage_assets(SymoCraft)
 install(TARGETS SymoCraft RUNTIME DESTINATION .)
+# Project licensing install block (Apache-2.0); keep beside the executable.
+install(FILES
+    "${SYMOCRAFT_REPOSITORY_ROOT}/LICENSE"
+    "${SYMOCRAFT_REPOSITORY_ROOT}/LICENSE-MIT"
+    "${SYMOCRAFT_REPOSITORY_ROOT}/NOTICE"
+    DESTINATION .)
+# End project licensing install block; existing MIT install rules follow.
 if(SYMOCRAFT_ENABLE_TRACY)
     install(FILES "$<TARGET_PDB_FILE:SymoCraft>" DESTINATION .)
 endif()
 install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/sdl3/LICENSE.txt" DESTINATION licenses RENAME SDL3-LICENSE.txt)
 install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/stb/LICENSE" DESTINATION licenses RENAME stb-LICENSE.txt)
 install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/entt/LICENSE" DESTINATION licenses RENAME EnTT-LICENSE.txt)
-set(game_licenses GLM yaml-cpp Apache-2.0)
+install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/cgltf/LICENSE" DESTINATION licenses RENAME cgltf-LICENSE.txt)
+install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/behaviortree_cpp/LICENSE"
+    DESTINATION licenses RENAME BehaviorTree.CPP-LICENSE.txt)
+foreach(source IN ITEMS include/behaviortree_cpp/utils/shared_library.h
+        include/behaviortree_cpp/contrib/json.hpp include/behaviortree_cpp/contrib/magic_enum.hpp
+        include/behaviortree_cpp/contrib/expected.hpp include/behaviortree_cpp/contrib/any.hpp
+        3rdparty/tinyxml2/tinyxml2.h)
+    get_filename_component(name "${source}" NAME_WE)
+    install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/behaviortree_cpp/${source}"
+        DESTINATION licenses RENAME "BehaviorTree.CPP-${name}-license-source.txt")
+endforeach()
+install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/behaviortree_cpp/3rdparty/tinyxml2/LICENSE.txt"
+    DESTINATION licenses RENAME BehaviorTree.CPP-tinyxml2-LICENSE.txt)
+install(FILES "${SYMOCRAFT_REPOSITORY_ROOT}/vendor/behaviortree_cpp/3rdparty/minicoro/LICENSE"
+    DESTINATION licenses RENAME BehaviorTree.CPP-minicoro-LICENSE.txt)
+set(game_licenses GLM yaml-cpp Apache-2.0 Boost-1.0 nlohmann-json)
 if(SYMOCRAFT_RENDER_OPENGL)
     list(APPEND game_licenses glad)
 endif()
