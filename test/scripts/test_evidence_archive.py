@@ -90,7 +90,8 @@ class ArchiveChecks(unittest.TestCase):
         self.write('out/m3-t3/batch/game.exe', b'not a runnable snapshot')
         self.write('CMakeLists.txt')
         self.write('scripts/package-d3d12-candidate.py')
-        for directory in ('game', 'cmake', 'test/integration/renderer', 'assets/shaders/hlsl'):
+        self.write('scripts/pipeline_assets.py')
+        for directory in ('game', 'cmake', 'test/integration/renderer', 'assets/pipelines/default'):
             self.write(directory + '/input.h')
         output = self.root / 'docs/verification/archive/new'
         args = argparse.Namespace(input=[source.parent], output_directory=output)

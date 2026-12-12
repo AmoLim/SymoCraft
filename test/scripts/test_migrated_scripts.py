@@ -298,6 +298,12 @@ class MigratedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             incremental.check_probe("private-d3d12-shader", log + "\nBuilding CXX object unrelated.cpp.obj", incremental.compiled_owners(log), [], [], [], False)
 
+    def test_incremental_character_and_multisample_outputs(self):
+        log = "\n".join("Compiling D3D12 " + name + " Shader Model 6.0" for name in
+                        ("character.vs.dxil", "character.ps.dxil", "temporal.ms.ps.dxil"))
+        log += "\nGenerating assets/shaders/vulkan/character.vs.spv\nGenerating assets/shaders/vulkan/character.ps.spv"
+        self.assertEqual(incremental.shader_counts(log), {"dxil": 3, "spirv": 2})
+
     def test_incremental_runtime_and_vulkan_ownership(self):
         log = "Building CXX object game/app/CMakeFiles/symocraft_app_runtime.dir/src/game_renderer.cpp.obj"
         counts = incremental.compiled_owners(log)

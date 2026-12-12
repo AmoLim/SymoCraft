@@ -1,0 +1,2 @@
+symocraft_test_executable(pipeline_description_tests description_tests.cpp symocraft_pipeline_contract)
+add_test(NAME pipeline.description COMMAND pipeline_description_tests)

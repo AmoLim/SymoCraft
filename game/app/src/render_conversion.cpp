@@ -31,7 +31,7 @@ Rendering::CameraParameters ToRendererCamera(const Camera& camera) {
     return result;
 }
 
-Rendering::TextureArrayData ToRendererAtlas(const Assets::Image& top_left_image) {
+Rendering::TextureArrayData ToRendererAtlas(const Assets::Image& top_left_image, Rendering::ColorSpace color_space) {
     constexpr std::uint32_t atlas_extent = 512;
     constexpr std::uint32_t tile_extent = 64;
     constexpr std::uint32_t tile_columns = atlas_extent / tile_extent;
@@ -50,8 +50,7 @@ Rendering::TextureArrayData ToRendererAtlas(const Assets::Image& top_left_image)
     result.width = result.height = tile_extent;
     result.layers = layer_count;
     result.format = Rendering::PixelFormat::RGBA8;
-    // Old GL used RGB8/RGBA8 with no texture sRGB decode or output encoding.
-    result.color_space = Rendering::ColorSpace::Linear;
+    result.color_space = color_space;
     result.pixels.resize(static_cast<std::size_t>(atlas_extent) * atlas_extent * 4);
     for (std::uint32_t layer = 0; layer < layer_count; ++layer) {
         const auto tile_x = layer % tile_columns;

@@ -26,3 +26,20 @@ if(NOT "${first}" STREQUAL "${second}")
     message(FATAL_ERROR "Separate processes produced different world summaries")
 endif()
 message(STATUS "Full 441-chunk scene and edit summaries match across two headless processes")
+
+run_summary(river --seed 12 --checkpoint river-shadow)
+string(REGEX MATCH "terrain_digest: (fnv1a64:[0-9a-f]+)" terrain_match "${river}")
+set(terrain_digest "${CMAKE_MATCH_1}")
+if(NOT terrain_match OR NOT river MATCHES "scene_digest: ${terrain_digest}" OR
+   NOT river MATCHES "final_digest: ${terrain_digest}" OR NOT river MATCHES "checkpoint: river-shadow" OR
+   NOT river MATCHES "test_edits_applied: false" OR NOT river MATCHES "name: terrain")
+    message(FATAL_ERROR "The river checkpoint must use the unedited terrain world and requested pose")
+endif()
+
+run_summary(sunbeams --seed 12 --checkpoint river-sunbeams)
+if(NOT sunbeams MATCHES "final_digest: ${terrain_digest}" OR
+   NOT sunbeams MATCHES "checkpoint: river-sunbeams" OR NOT sunbeams MATCHES "yaw: -38[.]7" OR
+   NOT sunbeams MATCHES "pitch: 2[.]7" OR NOT sunbeams MATCHES "test_edits_applied: false" OR
+   NOT sunbeams MATCHES "position:[\r\n ]+- -51[.]5[\r\n ]+- 93[.]9[0-9]*[\r\n ]+- -24[.]5")
+    message(FATAL_ERROR "The sunbeam checkpoint must look up from beneath the canopy in the same unedited terrain world")
+endif()

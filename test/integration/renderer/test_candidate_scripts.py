@@ -79,6 +79,14 @@ class CandidateScriptsTests(unittest.TestCase):
     def valid_manifest(self, configuration="Release"):
         for name in VERIFY.REQUIRED_FILES:
             self.payload(name, ("not an executable or GPU asset: " + name).encode("ascii"))
+        shaders = {"fixture.vs.dxil": "fixture", "fixture.ps.dxil": "fixture"}
+        prefix = "assets/shaders/d3d12/"
+        self.payload(prefix + "build.json", json.dumps({
+            "backend": "D3D12", "pipeline_file": "pipeline.txt", "binary_sha256": shaders
+        }).encode())
+        self.payload(prefix + "pipeline.txt")
+        for name in shaders:
+            self.payload(prefix + name)
         self.payload("README.txt", b"CPU manifest fixture; no executable is run.\n")
         files = []
         for path in sorted(self.package.rglob("*")):

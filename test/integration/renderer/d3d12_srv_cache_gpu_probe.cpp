@@ -1,4 +1,6 @@
 #include "diagnostic_access.h"
+#include "scene_pass_count.h"
+#include "texture_fixture_lighting.h"
 #include <symocraft/assets/image.h>
 #include <symocraft/platform/window.h>
 #include <symocraft/renderer/renderer.h>
@@ -59,6 +61,7 @@ void CheckImage(const Screenshot& image, const std::array<Color, 4>& palette) {
     }
 }
 void Run(const std::filesystem::path& shaders, const std::filesystem::path& output) {
+    const auto passes = Test::ReadPassCounts(shaders);
     OwnedWindow owner;
     auto observed = std::make_shared<D3D12DiagnosticAccess>();
     observed->wait_timeout = RendererConfig{}.wait_timeout;
@@ -78,6 +81,7 @@ void Run(const std::filesystem::path& shaders, const std::filesystem::path& outp
     const auto c = renderer.CreateTextureArray(Atlas(PaletteC, {30,100,190}));
     std::array<MeshDraw, 2> draws{{{left,a},{right,b}}};
     FrameInput frame; frame.camera.position = {0,0,4}; frame.draws = draws; frame.request_screenshot = true;
+    frame.pipeline_constants = Test::TextureFixtureLighting(shaders);
     std::ofstream rows(output / "observations.csv");
     rows << "stage,frame_id,slot,heap_creations_delta,srv_writes_delta,capacity,slot_heap_creations,slot_srv_writes\n";
     Require(bool(rows), "cannot open native observation output");
@@ -91,7 +95,8 @@ void Run(const std::filesystem::path& shaders, const std::filesystem::path& outp
             owner.window->PollInt(); ++frame.frame_id;
             const auto result = renderer.Render(frame);
             Require(result.status == FrameStatus::Presented && result.screenshot && result.frame_id == frame.frame_id &&
-                result.statistics.draw_calls == 2 && result.statistics.drawn_vertices == 12, "normal frame did not draw/present/read back");
+                result.statistics.draw_calls == 2 * passes.scene + passes.fullscreen && result.statistics.drawn_vertices == 12 * passes.scene + 3 * passes.fullscreen,
+                "normal frame did not draw/present/read back");
             CheckImage(*result.screenshot, palette);
             if (reference) Require(result.screenshot->pixels == *reference, "repeat/reorder/restoration changed expected RGBA image");
             if (first.empty()) {

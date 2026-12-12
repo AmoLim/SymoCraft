@@ -105,7 +105,10 @@ void AtlasConversion(const std::filesystem::path& atlas_path) {
     Check(array.width == 64 && array.height == 64 && array.layers == 64 &&
           array.pixels.size() == 1048576, "fixed game atlas retains every 64x64 tile and all 64 layers");
     Check(array.format == Rendering::PixelFormat::RGBA8 && array.color_space == Rendering::ColorSpace::Linear,
-          "game atlas remains RGBA8 without adding sRGB interpretation");
+          "default atlas conversion preserves byte-space sampling");
+    const auto srgb = AppRendering::ToRendererAtlas(source, Rendering::ColorSpace::SRGB);
+    Check(srgb.color_space == Rendering::ColorSpace::SRGB && srgb.pixels == array.pixels,
+          "sRGB sampling decodes the same atlas bytes on the GPU and preserves coverage");
     Check(array.pixels[0] == 0 && array.pixels[1] == 7 && array.pixels[2] == 0,
           "layer zero is the bottom-left tile with its top row first");
     Check(array.pixels[64 * 64 * 4] == 1 && array.pixels[64 * 64 * 4 + 1] == 7,
