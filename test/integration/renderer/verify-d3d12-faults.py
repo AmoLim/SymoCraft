@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: main() reads matrix inputs from the local verification directory (Apache-2.0).
 """Run bounded owned-device diagnostics against a completed current-source build."""
 
 import argparse
@@ -18,7 +21,7 @@ def main():
     parser.add_argument("--output-directory", required=True)
     args = parser.parse_args()
     build = workspace_path(args.build_directory, ROOT / "out/m3-t3")
-    matrix = workspace_path(args.matrix_evidence, ROOT / "docs/verification/archive")
+    matrix = workspace_path(args.matrix_evidence, ROOT / "out/verification")
     result = load_json(matrix / "matrix-result.json")
     case = next(c for c in result["cases"] if Path(c["build_directory"]) == build)
     require(result["completed"] and result["source_unchanged"] and case["build"]["exit_code"] == 0,

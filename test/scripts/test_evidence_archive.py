@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: ArchiveChecks uses local output paths and rejects retired destinations (Apache-2.0).
 """Offline archive boundary, byte identity and collector regression fixtures."""
 import argparse
 import json
@@ -32,15 +35,15 @@ class ArchiveChecks(unittest.TestCase):
         return path
 
     def test_archive_root_and_legacy_destinations_rejected(self):
-        for path in ('docs/verification/archive', 'docs/milestones/m3-t2/evidence/new',
-                     'docs/milestones/m3-t3/evidence/r2/new', 'docs/verification/archive/../../outside', 'out/new'):
+        for path in ('out/verification', 'docs/verification/archive/new', 'docs/milestones/m3-t2/evidence/new',
+                     'docs/milestones/m3-t3/evidence/r2/new', 'out/verification/../../outside', 'out/new'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 common.archive_destination(path)
-        self.assertEqual(common.archive_destination('docs/verification/archive/new'), self.root / 'docs/verification/archive/new')
+        self.assertEqual(common.archive_destination('out/verification/new'), self.root / 'out/verification/new')
 
     def test_existing_output_is_never_overwritten(self):
         source = self.write('out/source.log', b'old failure\x00\xff')
-        target = self.write('docs/verification/archive/old/source.log', b'do not overwrite')
+        target = self.write('out/verification/old/source.log', b'do not overwrite')
         with self.assertRaises(ValueError):
             common.archive_destination(str(target.parent))
         with self.assertRaises(FileExistsError):
@@ -50,14 +53,14 @@ class ArchiveChecks(unittest.TestCase):
 
     def test_exact_copy_keeps_failure_bytes_and_source(self):
         source = self.write('out/failed.stderr.log', b'failure\r\n\x00\xff')
-        target = self.root / 'docs/verification/archive/new/failed.stderr.log'
+        target = self.root / 'out/verification/new/failed.stderr.log'
         copied = common.copy_evidence(source, target)
         self.assertEqual(source.read_bytes(), target.read_bytes())
         self.assertEqual(copied, {'bytes': source.stat().st_size, 'sha256': common.sha256(source)})
 
     def test_changed_source_keeps_partial_output_and_original_location(self):
         source = self.write('out/source.log', b'first')
-        target = self.root / 'docs/verification/archive/new/source.log'
+        target = self.root / 'out/verification/new/source.log'
         copy = common.shutil.copyfileobj
 
         def change(incoming, outgoing):
@@ -70,13 +73,13 @@ class ArchiveChecks(unittest.TestCase):
         self.assertTrue(source.exists())
 
     def test_linked_ancestor_is_rejected(self):
-        linked = self.write('docs/verification/archive/link/placeholder').parent
+        linked = self.write('out/verification/link/placeholder').parent
         real = Path.is_symlink
         with patch.object(Path, 'is_symlink', lambda path: path == linked or real(path)), self.assertRaises(ValueError):
             common.archive_destination(linked / 'new')
 
     def test_all_collectors_reject_existing_output_before_reading_inputs(self):
-        output = self.write('docs/verification/archive/existing/keep').parent
+        output = self.write('out/verification/existing/keep').parent
         for module, arguments in ((candidate, argparse.Namespace(input=[], output_directory=output)),
                                   (preparation, argparse.Namespace(OutputDirectory=str(output))),
                                   (inputs, argparse.Namespace(OutputDirectory=str(output), AuditDirectory='out/missing'))):
@@ -93,11 +96,11 @@ class ArchiveChecks(unittest.TestCase):
         self.write('scripts/pipeline_assets.py')
         for directory in ('game', 'cmake', 'test/integration/renderer', 'assets/pipelines/default'):
             self.write(directory + '/input.h')
-        output = self.root / 'docs/verification/archive/new'
+        output = self.root / 'out/verification/new'
         args = argparse.Namespace(input=[source.parent], output_directory=output)
         with patch.object(candidate, 'ROOT', self.root), patch.object(argparse.ArgumentParser, 'parse_args', return_value=args):
             candidate.main()
-        manifest = json.loads((output / 'validation-manifest.json').read_text())
+        manifest = json.loads((output / 'validation-manifest.json').read_text(encoding='utf-8'))
         self.assertFalse(manifest['runnable_package'])
         self.assertFalse(manifest['r3_acceptance'])
         for row in manifest['files']:
@@ -110,7 +113,7 @@ class ArchiveChecks(unittest.TestCase):
 
     def test_candidate_rejects_outside_source_without_creating_archive(self):
         source = self.write('out/other/failed.log')
-        output = self.root / 'docs/verification/archive/new'
+        output = self.root / 'out/verification/new'
         args = argparse.Namespace(input=[source.parent], output_directory=output)
         with patch.object(candidate, 'ROOT', self.root), patch.object(argparse.ArgumentParser, 'parse_args', return_value=args), self.assertRaises(SystemExit):
             candidate.main()
@@ -129,14 +132,14 @@ class ArchiveChecks(unittest.TestCase):
             self.write(name)
         common.write_json(source / 'sdl-official-vendor-final-comparison.json',
                           {'different': [], 'missing': [], 'extra': [], 'archive_sha256': 'a' * 64, 'archive_files': 1, 'identical': 1})
-        destination = self.root / 'docs/verification/archive/preparation/new'
+        destination = self.root / 'out/verification/preparation/new'
         args = argparse.Namespace(OutputDirectory=str(destination))
         git = argparse.Namespace(stdout='fixture-commit')
         with patch.object(preparation, 'ROOT', self.root), patch.object(preparation, 'source_inventory', return_value=[]), \
                 patch.object(preparation.subprocess, 'run', return_value=git), \
                 patch.object(argparse.ArgumentParser, 'parse_args', return_value=args):
             preparation.main()
-        manifest = json.loads((destination / 'archive-manifest.json').read_text())
+        manifest = json.loads((destination / 'archive-manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(len(manifest['copied_sources']), len(preparation.COPIES))
         self.assertFalse(manifest['acceptance'])
         self.assertTrue((source / 'Symocraft-M3-T2-GLFW-baseline-windows-x64.zip').exists())
@@ -164,12 +167,12 @@ class ArchiveChecks(unittest.TestCase):
             self.write('out/m3-t2/' + name, b'partial input result')
         archive = self.write('out/m3-t2/tools/cmake-3.22.6/cmake-3.22.6-windows-x86_64.zip')
         archive.with_name('cmake-3.22.6-SHA-256.txt').write_text(common.sha256(archive) + '  ' + archive.name)
-        destination = self.root / 'docs/verification/archive/input/new'
+        destination = self.root / 'out/verification/input/new'
         args = argparse.Namespace(OutputDirectory=str(destination), AuditDirectory=str(audit))
         with patch.object(inputs, 'ROOT', self.root), patch.object(inputs, 'snapshot_identity', return_value=[]), \
                 patch.object(argparse.ArgumentParser, 'parse_args', return_value=args):
             inputs.main()
-        manifest = json.loads((destination / 'archive-manifest.json').read_text())
+        manifest = json.loads((destination / 'archive-manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(len(manifest['copied_sources']), 8)
         self.assertFalse(manifest['acceptance'])
         for row in manifest['copied_sources']:

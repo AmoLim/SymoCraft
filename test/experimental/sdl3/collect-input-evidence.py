@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: main() defaults to local verification output (Apache-2.0).
 """Archive completed four-case SDL offline/input evidence and exact provenance."""
 import argparse
 from pathlib import Path
@@ -10,7 +13,7 @@ from verification_common import ROOT, archive_destination, assert_hash, cli, cop
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     option(parser, "AuditDirectory", default="out/m3-t2/cmake-3.22-offline-audit-005")
-    option(parser, "OutputDirectory", default="docs/verification/archive/t2-input/input-v2-001")
+    option(parser, "OutputDirectory", default="out/verification/sdl-input")
     args = parser.parse_args()
     destination = archive_destination(args.OutputDirectory)
     audit_root = workspace_path(args.AuditDirectory)

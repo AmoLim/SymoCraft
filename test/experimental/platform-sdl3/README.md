@@ -188,11 +188,10 @@ video-owner preservation are reported separately from the failed operation.
 
 ### Installed Game Diagnostics
 
-The current generated inspector is
-[`out/m3-t2/s3/inspect-protocol.exe`](../../../out/m3-t2/s3/inspect-protocol.exe),
-with [inspection source](../../../out/m3-t2/s3/inspect-protocol.cpp). It reads the
-result through structured protocol parsing, not substring assertions. Supply
-the verified inspector and current installed game; the helper records both exe
+The example uses the locally generated `out/m3-t2/s3/inspect-protocol.exe`
+and its source `out/m3-t2/s3/inspect-protocol.cpp`. These outputs are absent
+from a clean checkout. The inspector parses the structured protocol.
+Supply the verified inspector and installed game. The helper records both exe
 hashes. Use an absolute output path (this helper does not apply the other
 helpers' repository-relative output resolution).
 
@@ -242,9 +241,9 @@ ordered snapshots, window logical/pixel facts, focus/mode/layout observations,
 session/exe identities and exit metadata. It injects no SDL/Win32/global input
 and does not disable the production default Raw Input policy.
 
-`human_acceptance_passed=false` is intentional even after a normal exit. Fill
-the separate [S3 manual checklist](../../../docs/openspec/changes/m3-t2-publication-fix1/verification.md)
-for the desktop and Y9000P, with actual observations and package/exe identity.
+`human_acceptance_passed=false` is intentional even after a normal exit. Report
+actual observations and package/exe identity for each tested machine.
+The project owner decides acceptance.
 The tool does not establish gameplay resume `dt=0`, complete DPI/taskbar
 usability or fifteen-minute gameplay. The already approved earlier continuous
 tool feel and Q04/P06 decisions are not reopened; S3 production hardware checks

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: main() defaults to local verification output (Apache-2.0).
 """Curate existing preparation evidence, without overwriting historical records."""
 import argparse
 from pathlib import Path
@@ -28,7 +31,7 @@ def source_inventory():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    option(parser, "OutputDirectory", default="docs/verification/archive/t2-preparation/preparation-001")
+    option(parser, "OutputDirectory", default="out/verification/sdl-preparation")
     args = parser.parse_args()
     source = ROOT / "out/m3-t2"
     destination = archive_destination(args.OutputDirectory)

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: archive_destination() uses local build output (Apache-2.0).
 """Shared evidence, subprocess and toolchain helpers for native verification."""
 
 import argparse
@@ -41,8 +44,8 @@ def workspace_path(value, parent=None):
 
 
 def archive_destination(value):
-    """Require a fresh, unlinked destination inside the sole archive root."""
-    path = workspace_path(value, ROOT / "docs/verification/archive")
+    """Require a fresh, unlinked destination under the verification output directory."""
+    path = workspace_path(value, ROOT / "out/verification")
     require(not path.exists(), f"Choose a new archive directory: {path}")
     return path
 

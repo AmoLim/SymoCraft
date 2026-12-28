@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: test_snapshot_real_git_and_inventory_preserve_bytes checks the packaged notices (Apache-2.0).
 """Headless regression coverage for the daily Python script entry points."""
 
 import contextlib
@@ -205,7 +208,7 @@ class ScriptTests(unittest.TestCase):
         for directory in ("game", "cmake", "test", "scripts", "tools/benchmark", "vendor", "assets"):
             (workspace / directory).mkdir(parents=True)
             (workspace / directory / "input.txt").write_text("source \u6d4b\u8bd5\n", encoding="utf-8")
-        for relative in ("CMakeLists.txt", "CMakePresets.json", "tools/benchmark/README.md", "docs/third-party.md"):
+        for relative in ("CMakeLists.txt", "CMakePresets.json", "tools/benchmark/README.md", "cmake/licenses/SOURCES.txt"):
             path = workspace / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"original\r\n")
@@ -222,7 +225,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(len(captured_paths), manifest["count"])
         self.assertNotIn("tools/benchmark/README.md", captured_paths)
         self.assertNotIn("tools/benchmark/input.txt", captured_paths)
-        self.assertIn("docs/third-party.md", captured_paths)
+        self.assertIn("cmake/licenses/SOURCES.txt", captured_paths)
         self.assertNotIn("docs/project/benchmark/\u4f7f\u7528\u4e0e\u4ea4\u4ed8.md", captured_paths)
         self.assertNotIn("docs/legacy/third-party-inventory.md", captured_paths)
         self.assertEqual((output / "source/game/input.txt").read_bytes(), b"dirty\r\n")
