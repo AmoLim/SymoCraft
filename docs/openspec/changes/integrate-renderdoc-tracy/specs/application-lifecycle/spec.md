@@ -29,12 +29,23 @@ game/app 私有 Application SHALL 独占本次配置、Runtime/Window、World/Re
 
 ### Requirement: Local frame policy and commit order
 
-Application SHALL 依次处理平台事实→关闭/暂停/输入来源→普通意图或 Scenario 模拟前编辑→每次 Advance 角色一次/物理零到八步→恢复/射线结果→普通 World 校验编辑→World 网格/绑定→Render/Present→中立观测。窗口回调 SHALL 不推进会话/改 ECS/提交 GPU；关闭始终优先不继续新模拟/渲染。普通暂停 SHALL 丢旧玩法记录并 Reset 平台，映射会话 Pause/Resume，恢复用当前 held、无旧短按/指针回放及首运动保护；同轮失焦再获焦也清一次，零实际像素不绘制，有限帧失焦诊断例外保留。场景策略 SHALL 按 platform 契约独立，不沿旧性能 Session 或工具连接分支；不因撤掉采集器把场景 VSync-off 请求改回普通 VSync-on。
+Application SHALL 依次处理平台事实→关闭/暂停/输入来源→普通意图或 Scenario 模拟前编辑→每次 Advance 角色一次/物理零到八步→恢复/射线结果→普通玩家 World 校验编辑→本帧已就绪 NPC 采集提交→World 网格/绑定→Render/Present→中立观测。窗口回调 SHALL 不推进会话/改 ECS/提交 GPU；关闭始终优先不继续新模拟/渲染。
+
+Application SHALL 在普通玩家编辑取得结果后使用 [simulation 的 NPC 提交规则][npc]。若 NPC 提交阶段报告不可恢复故障，Application SHALL 停止后续推进和绘制，以既有运行错误路径交接首诊断及执行有界清理。
+
+演示的 Ready、手动 Paused 和 Completed 状态 SHALL 按上述演示控制契约抑制新模拟，同时允许可绘制窗口更新控制画面；这是演示专属策略，不替代普通失焦暂停或独立 `static/walk/edit` 策略。从头重新演示及场景替换 SHALL 在串行帧安全边界完成，不越过正在执行的 World 提交。
 
 #### Scenario: M3-T4-A09 A16 A17 ordinary and scenario composition
 - **WHEN** 普通编辑、static/walk/edit 场景、暂停/恢复或窗口关闭发生
 - **THEN** 普通编辑在模拟后、场景编辑在模拟前且保原动作/游标/预条件；普通可读调试值、场景可无记录，真实像素与 renderer 比例一致；关闭/Wait/同轮失焦不会误推进或重放
+- **AND** 普通暂停 SHALL 丢旧玩法记录并 Reset 平台，映射会话 Pause/Resume，恢复用当前 held、无旧短按/指针回放及首运动保护；同轮失焦再获焦也清一次，零实际像素不绘制，有限帧失焦诊断例外保留。
+- **AND** 场景策略 SHALL 按 platform 契约独立，不沿旧性能 Session 或工具连接分支；不因撤掉采集器把场景 VSync-off 请求改回普通 VSync-on。
 
+#### Scenario: NPC-MVP-A23 Player and NPC attempt to remove the same block
+- **WHEN** 玩家对资源方块发出有效即时移除请求，且同一帧有 NPC 对该方块的采集动作就绪
+- **THEN** 玩家按原交互规则和冷却先完成移除；NPC 提交时报告原目标失效，进入 Idle，资源计数不变；后续网格更新消费真实 World 编辑结果
+
+[npc]: ../../../../specs/simulation/spec.md#requirement-ordered-harvest-commit-after-player-edits
 
 ### Requirement: Target completion requires applicable evidence
 

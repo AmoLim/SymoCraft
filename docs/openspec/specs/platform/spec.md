@@ -17,7 +17,7 @@ tags:
 
 platform SHALL 在 SDL主线程串行以一个活动 Runtime及单个活 Window管理资源；Runtime只释放自身取得的 video初始化责任，不终止外部SDL owner，有活窗口时拒绝先结束。Window SHALL 明确唯一拥有 PImpl/系统窗口并借用Runtime，禁止复制/移动，完整创建才发布、部分失败清理；公开尺寸改为受控实际drawable值，不暴露原生资源。创建前 SHALL 选择 OpenGL（默认）/Native/Vulkan，不支持热变更或第二窗口。renderer/app SHALL 在 Window/Runtime关闭前结束全部窗口借用与图形资源。
 
-OpenGL SHALL 要求并核实实际4.6 Core/4x MSAA与Debug所需context，不静默降低条件，GL资源先于context/window释放。Native桥 SHALL 返回实际有效HWND借用、不取得销毁权。Vulkan桥 SHALL 使用SDL窗口关联loader、返回自有扩展字符串并辅助真实surface创建/销毁；调用方拥有instance/device/surface及配对allocator/在途责任，相关调用/对象先于instance/window/loader终结。桥成功不是完整现代renderer能力。
+OpenGL SHALL 要求并核实实际4.6 Core/4x MSAA与Debug所需context，不静默降低条件，GL资源先于context/window释放。桥成功不是完整现代renderer能力。
 
 #### Scenario: M3-T2-A07 A08 lifecycle and mode rejection
 - **WHEN** 未建立Runtime、非主线程、第二窗口、非法模式或已销毁窗口被用于受检查操作
@@ -26,6 +26,8 @@ OpenGL SHALL 要求并核实实际4.6 Core/4x MSAA与Debug所需context，不静
 #### Scenario: M3-T2-A02 A08 borrowed graphics access
 - **WHEN** GL MakeCurrent/Present、HWND或Vulkan交接被消费
 - **THEN** GL核对模式/context/窗口，HWND不跨销毁保存；Vulkan按原loader来源与有效寿命使用，调用方保证instance/surface/allocator及在途责任
+- **AND** Native桥 SHALL 返回实际有效HWND借用、不取得销毁权。
+- **AND** Vulkan桥 SHALL 使用SDL窗口关联loader、返回自有扩展字符串并辅助真实surface创建/销毁；调用方拥有instance/device/surface及配对allocator/在途责任，相关调用/对象先于instance/window/loader终结。
 
 #### Scenario: M3-T4-A04 A05 controlled owners
 - **WHEN** 部分装配失败、显式重复关闭或关闭仍有活窗口的Runtime
