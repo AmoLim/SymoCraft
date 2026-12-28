@@ -1,4 +1,7 @@
-"""Small fixtures for link parsing and documentation ownership checks."""
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: document discovery and isolated, tag-free fixtures are Apache-2.0.
+"""Small fixtures for navigation and document discovery."""
 
 import copy
 import hashlib
@@ -33,12 +36,7 @@ class DocumentChecks(unittest.TestCase):
     def test_fenced_headings_are_not_anchors(self):
         self.assertEqual(checks.slugs('```md\n# Example\n```\n# Actual\n'), {'actual'})
 
-    def test_ownership_comes_only_from_frontmatter(self):
-        self.assertEqual(checks.tags('---\ntags:\n  - area/spec\n  - topic/physics\n---\n'),
-                         ['area/spec', 'topic/physics'])
-        self.assertEqual(checks.tags('# tags:\n  - area/meta\n'), [])
-
-    def test_local_links_wikis_and_ownership_errors_are_detected(self):
+    def test_local_links_and_wikis_without_required_metadata(self):
         with tempfile.TemporaryDirectory(prefix='symocraft-doc-check-') as directory:
             root = Path(directory).resolve()
             docs = root / 'docs'
@@ -51,7 +49,7 @@ class DocumentChecks(unittest.TestCase):
             self.assertEqual(result['links'], 2)
             self.assertEqual(result['wikiLinks'], 1)
             self.assertEqual([error['problem'] for error in result['errors']],
-                             ['missing anchor', 'expected one area tag'])
+                             ['missing anchor'])
 
     def test_new_output_link_is_not_silently_downgraded(self):
         root = Path(__file__).resolve().parents[2]
@@ -64,7 +62,7 @@ class DocumentChecks(unittest.TestCase):
         self.assertEqual(result['warnings'], [])
 
     def test_direct_archive_markdown_anchors_are_checked(self):
-        with tempfile.TemporaryDirectory(prefix='archive-anchor-tests-', dir=Path(__file__).resolve().parents[2] / 'out') as directory:
+        with tempfile.TemporaryDirectory(prefix='archive-anchor-tests-') as directory:
             root = Path(directory)
             target = root / 'docs/verification/archive/record.md'
             target.parent.mkdir(parents=True)
@@ -75,21 +73,6 @@ class DocumentChecks(unittest.TestCase):
                 result = checks.audit()
             self.assertEqual([item['problem'] for item in result['errors']], ['missing anchor'])
 
-    def test_openspec_ownership_is_specific(self):
-        root = Path(__file__).resolve().parents[2]
-        path = root / 'docs/openspec/specs/not-a-real-capability/spec.md'
-        body = '---\ntags:\n  - area/meta\n---\n# Wrong ownership\n'
-        with patch.object(checks.evidence_paths, 'load_relocations', return_value=({}, set())), \
-                patch.object(checks, 'documents', return_value=iter([path])), patch.object(Path, 'read_text', return_value=body):
-            result = checks.audit()
-        self.assertEqual(result['errors'][0]['problem'], 'OpenSpec requires area/spec')
-
-    def test_retirement_is_explicit_and_not_a_fenced_example(self):
-        marker = '> 2026-10-11 文档浓缩后已退役复核源：当前见模块。\n'
-        self.assertTrue(checks.retired_review_source('project/architecture/old.md', marker))
-        self.assertFalse(checks.retired_review_source('architecture/current.md', '# Current\n'))
-        self.assertFalse(checks.retired_review_source('architecture/current.md', '```md\n' + marker + '```\n'))
-
     def test_retired_note_is_still_checked_for_missing_links(self):
         root = Path(__file__).resolve().parents[2]
         path = root / 'docs/project/architecture/not-a-real-review-note.md'
@@ -99,34 +82,22 @@ class DocumentChecks(unittest.TestCase):
             result = checks.audit()
         self.assertEqual(result['errors'][0]['problem'], 'missing target')
 
-    def test_index_separates_retired_sources_without_reading_private_body(self):
-        with tempfile.TemporaryDirectory(prefix='symocraft-index-') as directory:
+    def test_audit_reads_active_specs_and_guides_without_writing_an_index(self):
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            docs = root / 'docs'
-            docs.mkdir()
-            current, retired = docs / 'current.md', docs / 'old.md'
-            header = '---\ntags:\n  - area/architecture\n---\n# Note\n'
-            current.write_text(header, encoding='utf-8')
-            retired.write_text(header + '> 2026-10-11 文档浓缩后已退役复核源：当前见模块。\n', encoding='utf-8')
-            private = docs / 'development-journal/private.md'
-            private.parent.mkdir()
-            private.write_text('This fixture body must not be read.', encoding='utf-8')
-            (docs / 'tag-inventory.json').write_text(
-                '{"preservedPrivateEntries": [{"path": "development-journal/private.md", "area": "area/journal"}]}',
-                encoding='utf-8')
-            original_read = Path.read_text
-
-            def guarded_read(path, *args, **kwargs):
-                self.assertNotEqual(path, private, 'Private body was read')
-                return original_read(path, *args, **kwargs)
-
-            with patch.object(checks, 'ROOT', root), \
-                    patch.object(checks, 'documents', return_value=iter([current, retired])), \
-                    patch.object(Path, 'read_text', autospec=True, side_effect=guarded_read):
-                counts = checks.write_index()
-            self.assertEqual(counts['managed'], 1)
-            self.assertEqual(counts['retiredReviewSources'], 1)
-            self.assertEqual(counts['preservedPrivateRegistrations'], 1)
+            guides = ['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'scripts/README.md', 'test/example/README.md']
+            current = ['docs/openspec/specs/example/spec.md', 'docs/openspec/changes/example/tasks.md']
+            excluded = ['docs/development-journal/private.md', 'docs/.obsidian/private.md',
+                        'docs/openspec/changes/archive/old/tasks.md']
+            for name in guides + current + excluded:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('[private](missing)' if name in excluded else '# Example', encoding='utf-8')
+            before = set(root.rglob('*'))
+            with patch.object(checks, 'ROOT', root):
+                self.assertEqual(set(checks.documents()), {root / name for name in guides + current})
+                self.assertEqual(checks.audit()['errors'], [])
+            self.assertEqual(before, set(root.rglob('*')))
 
 
 class HistoricalRelocationChecks(unittest.TestCase):

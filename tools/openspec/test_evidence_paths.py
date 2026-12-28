@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: isolated temporary evidence fixtures are Apache-2.0.
 """Strict evidence relocation registry fixtures; no broad historical fallback."""
 import copy
 import hashlib
@@ -16,7 +19,7 @@ import check_documents as checks
 
 class EvidencePaths(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='evidence-path-tests-', dir=Path(__file__).resolve().parents[2] / 'out')
+        self.temp = tempfile.TemporaryDirectory(prefix='evidence-path-tests-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = 'docs/milestones/m0/evidence/failed.log'

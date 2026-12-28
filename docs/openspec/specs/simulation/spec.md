@@ -11,7 +11,7 @@ tags:
 
 最小现役基线，只覆盖现有生产 CPU 入口，不把 T4 的 SimulationSession/独立 physics/中立异常写成已实现。
 已核对 [Physics](../../../../game/modules/simulation/src/physics_system.cpp)、[预算/射线数学](../../../../game/modules/simulation/include/symocraft/simulation/player_math.h)、[角色规则](../../../../game/modules/simulation/src/character_system.cpp)、[输入](../../../../game/modules/simulation/src/player.cpp)、[交互](../../../../game/modules/simulation/src/playercontroller.cpp)和[应用顺序](../../../../game/app/src/application.cpp)。
-历史 CPU 基线为 15 物理 + 9 玩法组、Debug/Release 各重复三次；身份、局限及批准从 [VERIFICATION](../../../verification/VERIFICATION.md) 进入。本轮仅源码核对，未重跑构建/测试/游戏。
+历史 CPU 基线为 15 物理 + 9 玩法组、Debug/Release 各重复三次，适用范围及限制见上述 T4 记录。本轮仅源码核对，未重跑构建/测试/游戏。
 目标只在 [T4 change](../../changes/archive/2026-10-19-m3-t4-application-simulation/proposal.md)；覆盖不完整不证明其他行为不存在。
 
 ## Requirements

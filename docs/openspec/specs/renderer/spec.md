@@ -10,8 +10,7 @@ tags:
 最小现役公开行为基线，覆盖当前游戏选择与现代 `Rendering::Renderer`，不是 T3 整体验收声明。
 2026-10-10 迁移时已静态核对公开头、门面/registry/校验、D3D12 关键实现和 app 转接；未运行 C++、游戏或 GPU。
 2026-10-12 用户批准 R3 并授权默认切换后，仅更新 Backend Selection 现役行为；定向构建/启动结果及既有未覆盖风险见 [T3 验证](../../changes/archive/2026-10-19-m3-t3-renderer/verification.md#默认切换验证)，不将其他目标整组同步为已验证。
-内部正确性机制及 P-I/G-I/D-I/旧 GL I 编号由 [renderer 架构](../../../architecture/renderer.md) 维护。
-历史结果、版本身份、查验包与可运行包的区别及批准只从 [VERIFICATION](../../../verification/VERIFICATION.md) 判读。
+实现见 [renderer 模块](../../../../game/modules/renderer/)。查验包与可运行包的适用范围以对应候选的历史记录为准。
 源码/测试存在不证明实际设备故障、长期回收、人工玩法或 R3/R4 通过；未纳入本基线的行为也不等于未实现。
 
 ## Requirements

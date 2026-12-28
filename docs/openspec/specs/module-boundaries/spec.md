@@ -5,15 +5,15 @@ tags:
 
 # Module Boundaries
 
-> 2026-10-25：已按用户选择同步 T5 的五项边界增量，用户随后独立授权将对应生产实现及必要构建/测试配套从 E 同步 F，现已完成源码传播。T5/M3 批准、同步检查与保留风险见 [T5 记录](../../changes/archive/2026-10-25-m3-t5-ecs-memory/verification.md)；A26 中旧中低端采样时点由用户最新明确决定覆盖，改为现代性能分析工具接入后执行，设备/预算/未测状态不变，见 [scope](../../../scope/project-scope.md#已确认的目标)。
+> 2026-10-25：已按用户选择同步 T5 的五项边界增量，用户随后独立授权将对应生产实现及必要构建/测试配套从 E 同步 F，现已完成源码传播。T5/M3 批准、同步检查与保留风险见 [T5 记录](../../changes/archive/2026-10-25-m3-t5-ecs-memory/verification.md)；A26 中旧中低端采样时点由用户最新明确决定覆盖，改为现代性能分析工具接入后执行，设备/预算/未测状态不变。
 
 > 2026-11-16：用户已独立验收正式 physics 迁移，并授权同步本页增量；实现与验证代码根为 `G:/Sandbox/Worktrees/promote-physics-module/Symocraft`，主工作区生产代码尚未传播。当前 owner/依赖契约见下方 Requirements，历史 T4 结论及 Purpose 起点描述保留，证据与未测范围见 [physics 验收记录](../../changes/archive/2026-11-16-promote-physics-module/verification.md)。
 
 ## Purpose
 
-维护已实施的生产所有权、构建隔离与公开头边界。机制及当前 B1-B6 不变量只在[工程级契约](../../../architecture/engineering.md#稳定不变量)维护；本页不重建 T0 活动任务。
+维护已实施的生产所有权、构建隔离与公开头边界。
 
-本基线核对[根配置](../../../../CMakeLists.txt)、[模块组织](../../../../game/CMakeLists.txt)及[边界检查器](../../../../cmake/ModuleBoundaries.cmake)，并消费 [T0 历史验证](../../../verification/VERIFICATION.md#退役材料恢复)和后续 renderer target 的实际演进。原 T0 学习来源已列待授权候选，点时验证仍由上述报告定位。本轮没有执行配置、构建、CTest 或 GPU 验证，旧 target 数和旧测试数量不是当前结果。
+本基线核对[根配置](../../../../CMakeLists.txt)、[模块组织](../../../../game/CMakeLists.txt)及[边界检查器](../../../../cmake/ModuleBoundaries.cmake)，并参考 T0 历史验证和后续 renderer target 的实际演进。本轮没有执行配置、构建、CTest 或 GPU 验证，旧 target 数和旧测试数量不是当前结果。
 
 ## Requirements
 
@@ -37,7 +37,7 @@ tags:
 
 ### Requirement: Acyclic authorized dependencies
 
-模块及 app SHALL 遵守[允许依赖方向](../../../architecture/engineering.md#生产所有权与依赖)，生产 target 图 SHALL 无环，模块不反向依赖 app，已退役独立 benchmark 不得成为活动生产依赖或反向复用游戏实现，不再要求保留该产品。PUBLIC SHALL 只表达真实公开头依赖；PRIVATE/最终链接的 `LINK_ONLY` 不得被当作公开头、SDK 或编译选项传播。renderer 的窄私有 backend contract 与 platform 三桥属于明确授权例外，不是开放其他模块私有目录。
+模块及 app SHALL 遵守[允许依赖方向](../../../../cmake/ModuleBoundaries.cmake)，生产 target 图 SHALL 无环，模块不反向依赖 app，已退役独立 benchmark 不得成为活动生产依赖或反向复用游戏实现，不再要求保留该产品。PUBLIC SHALL 只表达真实公开头依赖；PRIVATE/最终链接的 `LINK_ONLY` 不得被当作公开头、SDK 或编译选项传播。renderer 的窄私有 backend contract 与 platform 三桥属于明确授权例外，不是开放其他模块私有目录。
 
 simulation SHALL 是唯一允许直接链接 `symocraft_physics` 的生产模块，使用 PRIVATE 依赖；根测试与独立验证消费者可按公开接口链接该正式库。app/其他生产模块 MUST 不因 physics 纳入模块清单而取得直接链接或包含其公开/私有头的权限，也不得通过 alias 或生成器表达式绕过限制。
 
@@ -47,7 +47,7 @@ simulation SHALL 是唯一允许直接链接 `symocraft_physics` 的生产模块
 
 #### Scenario: Current renderer interfaces are explicit exceptions
 - **WHEN** 创建 renderer CPU API、CPU STATIC 门面、窄私有 backend contract 或原生后端
-- **THEN** 其依赖 SHALL 按[当前分层](../../../architecture/engineering.md#renderer-的工程分层)隔离；只有审核过的消费者可取得私有契约，旧 GL 不混入现代 CPU 门面
+- **THEN** 其依赖 SHALL 按[当前分层](../../../../game/modules/renderer/CMakeLists.txt)隔离；只有审核过的消费者可取得私有契约，旧 GL 不混入现代 CPU 门面
 
 #### Scenario: PHYS-MOVE-A02 restricted production consumers
 - **WHEN** simulation 私有链接正式 physics 并参与游戏最终链接，或 app/World/其他生产模块通过直接链接、alias、生成器表达式尝试消费该库
@@ -170,4 +170,4 @@ T0 选真实实现库、窄头视图和实图检查，目的是把职责边界�
 
 历史 M3-T0-B1（world 无 GPU/平台 SDK）、B2（simulation 不读平台/Application、回调不直写 ECS）、B3（renderer 显式输入、不反查 World/Application）、B4（CPU 数据/资源/统计无图形 SDK）、B5（生产无 test/support 依赖）、B6（依赖可解释且无环）身份仍对应上述所有权及依赖契约。它们不是工程页后来归纳的同号条目，引用历史验收时必须带 M3-T0 前缀，不能把同号不同含义混为一次验证。
 
-M3-T0-A06 的全新 D/R 同生产树、A11 的 seed/网格/文件协议、A12 的真实 GL/受影响玩法和图形先于 context 清理、A13 的无关 cwd/缺坏资源/安装检查，继续由[测试验证边界](../../../architecture/engineering.md#测试及验证边界)、[资源安装](../../../architecture/engineering.md#资源与安装)、[world](../world/spec.md)、[platform](../platform/spec.md)及[Benchmark](../../../verification/methods.md#历史采集入口)表达，身份及历史结论留 T0 报告，不重新建立 T0 活动步骤或自动授予节点批准。
+M3-T0-A06 的全新 D/R 同生产树、A11 的 seed/网格/文件协议、A12 的真实 GL/受影响玩法和图形先于 context 清理、A13 的无关 cwd/缺坏资源/安装检查，继续由[测试配置](../../../../test/CMakeLists.txt)、[资源安装](../../../../game/app/CMakeLists.txt)、[world](../world/spec.md)、[platform](../platform/spec.md)及[诊断场景](../development-profiling/spec.md)表达，身份及历史结论留 T0 报告，不重新建立 T0 活动步骤或自动授予节点批准。

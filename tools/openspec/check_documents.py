@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT AND Apache-2.0
 # Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
-# Modified 2026-11-17: the marked inline-tag fallback in tags() is Apache-2.0.
-"""Audit local documentation; optionally regenerate its non-authoritative tag index."""
+# Modified 2026-12-28: OpenSpec discovery and read-only audit entry point are Apache-2.0.
+"""Check navigation in current OpenSpec documents and repository guides."""
 
 import argparse
 import collections
@@ -21,14 +21,14 @@ RETIREMENT = 'docs/verification/archive/project-history-20261011/retirement-mani
 
 
 def documents():
-    for directory, dirs, names in os.walk(ROOT / 'docs'):
+    for directory, dirs, names in os.walk(ROOT / 'docs/openspec'):
         dirs[:] = [name for name in dirs if name not in PRIVATE | {'evidence', 'archive', 'templates'}]
         for name in names:
-            path = Path(directory) / name
-            if name.endswith('.md') and name not in {'source-migration.tsv.md', 'openspec-migration-context.tmp.md'}:
-                yield path
-    for path in (ROOT / 'AGENTS.md', ROOT / 'README.md', ROOT / 'scripts/README.md'):
-        yield path
+            if name.endswith('.md'):
+                yield Path(directory) / name
+    for guide in ('AGENTS.md', 'README.md', 'CONTRIBUTING.md', 'scripts/README.md'):
+        yield ROOT / guide
+    yield from (ROOT / 'test').rglob('*.md')
 
 
 def mask_fences(body):
@@ -58,25 +58,6 @@ def slugs(body):
         seen[slug] += 1
         result.add(slug + (f'-{count}' if count else ''))
     return result
-
-
-def tags(body):
-    front = body.split('---', 2)[1] if body.startswith('---') and body.count('---') >= 2 else ''
-    match = re.search(r'(?m)^tags:\s*\n((?:[ \t]+- [^\n]+\n?)+)', front)
-    if match:
-        return re.findall(r'(?m)^\s*-\s*(\S+)\s*$', match[1])
-    # Inline-tag fallback (Apache-2.0): delta specs can omit YAML frontmatter.
-    if not front:
-        return re.findall(r'(?m)^#(area/[A-Za-z0-9_-]+|topic/[A-Za-z0-9_-]+)[ \t]*$',
-                          mask_code(body))
-    # End inline-tag fallback; existing frontmatter rules remain MIT.
-    return []
-
-
-def retired_review_source(relative, body):
-    # Retired notes remain fully audited; this only removes their current index entry.
-    return relative.startswith('spec/') or bool(re.search(
-        r'^> 2026-10-(?:10|11) 文档浓缩后已退役复核源：', mask_fences(body), re.M))
 
 
 def historical_relocations():
@@ -191,59 +172,12 @@ def audit():
                 candidates = list(set(candidates))
             if len(candidates) != 1 or anchor and anchor not in re.findall(r'^#{1,6}\s+(.+?)\s*#*\s*$', texts.get(candidates[0], ''), re.M):
                 errors.append({'file': path.relative_to(ROOT).as_posix(), 'wiki': value, 'problem': 'unresolved wiki target/heading'})
-        if path.is_relative_to(ROOT / 'docs'):
-            areas = [tag for tag in tags(body) if tag.startswith('area/')]
-            if len(areas) != 1:
-                errors.append({'file': path.relative_to(ROOT).as_posix(), 'problem': 'expected one area tag'})
-            elif path.is_relative_to(ROOT / 'docs/openspec') and areas != ['area/spec']:
-                errors.append({'file': path.relative_to(ROOT).as_posix(), 'problem': 'OpenSpec requires area/spec'})
     return {'documents': len(texts), 'links': links, 'wikiLinks': wikis,
             'historicalLinks': historical_links, 'errors': errors, 'warnings': warnings}
 
 
-def write_index():
-    destination = ROOT / 'docs/tag-inventory.json'
-    source = destination if destination.is_file() else ROOT / 'docs/spec/md-organize/tag-inventory.json'
-    previous = json.loads(source.read_text(encoding='utf-8'))
-    private = previous.get('preservedPrivateEntries', [item for item in previous.get('managed', [])
-                                                     if item['path'].startswith('development-journal/')])
-    records, retired = [], []
-    for path in sorted(documents()):
-        if not path.is_relative_to(ROOT / 'docs'):
-            continue
-        relative = path.relative_to(ROOT / 'docs').as_posix()
-        body = path.read_text(encoding='utf-8-sig')
-        if retired_review_source(relative, body):
-            retired.append(relative)
-            continue
-        values = tags(body)
-        areas = [value for value in values if value.startswith('area/')]
-        if len(areas) != 1:
-            raise RuntimeError(f'Cannot index ambiguous ownership: {relative}')
-        if relative.startswith('openspec/') and areas != ['area/spec']:
-            raise RuntimeError(f'OpenSpec requires area/spec: {relative}')
-        records.append({'path': relative, 'area': areas[0], 'tags': values})
-    private = [item for item in private if (ROOT / 'docs' / item['path']).is_file()]
-    areas = collections.Counter(item['area'].removeprefix('area/') for item in records)
-    result = {'schemaVersion': 1, 'vaultRoot': 'docs', 'spec': 'DOCUMENTATION_MAP.md',
-              'uiVerification': 'not-run',
-              'counts': {'managed': len(records), 'areas': dict(sorted(areas.items())),
-                         'retiredReviewSources': len(retired), 'preservedPrivateRegistrations': len(private)},
-              'managed': records, 'retiredReviewSources': retired,
-              'preservedPrivateEntries': private,
-              'exclusionRules': ['**/evidence/**', 'verification/archive/**', 'openspec/schemas/*/templates/**',
-                                 'development-journal/**', '.obsidian/**', '*context.tmp.md', 'source-migration.tsv.md']}
-    destination.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
-    return result['counts']
-
-
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--write-index', action='store_true', help='Regenerate docs/tag-inventory.json, then audit the documentation')
-    options = parser.parse_args()
-    counts = write_index() if options.write_index else None
+    argparse.ArgumentParser(description=__doc__).parse_args()
     result = audit()
-    if counts is not None:
-        result['index'] = counts
     print(json.dumps(result, ensure_ascii=False, indent=2))
     raise SystemExit(bool(result['errors']))

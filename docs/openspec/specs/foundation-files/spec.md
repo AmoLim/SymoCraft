@@ -25,4 +25,4 @@ tags:
 
 ## Known Risk And Evidence Boundary
 
-M3-I1 间歇正常替换失败和 M3-I2 诊断完整性仍开放，Fix1 已因发布 API 退役取消并归档。退役前的 ReplaceFileW 修补只解决旧移动 API 不满足兼容读者的确定性缺口；closed-target 和阻塞读者关闭后也出现失败，外部句柄/过滤来源未知，不归因 SDL/SDK/Defender/沙箱。诊断开关会改变时序，诊断批次全绿不能关闭 M3-I1。T2 节点批准不恢复 Fix1、不将失败改为通过；权威状态见[验证索引](../../../verification/VERIFICATION.md#未通过与未覆盖)及 [Issues](../../../issue/issues.md#m3-i1)。V01-V07 在本页只作稳定验收身份引用，尚未完成的目标/检查不会因迁移进入当前实现。
+M3-I1 间歇正常替换失败和 M3-I2 诊断完整性仍开放，Fix1 已因发布 API 退役取消并归档。退役前的 ReplaceFileW 修补只解决旧移动 API 不满足兼容读者的确定性缺口；closed-target 和阻塞读者关闭后也出现失败，外部句柄/过滤来源未知，不归因 SDL/SDK/Defender/沙箱。诊断开关会改变时序，诊断批次全绿不能关闭 M3-I1。T2 节点批准不恢复 Fix1、不将失败改为通过；历史依据见本页所引 Fix1 记录。V01-V07 在本页只作稳定验收身份引用，尚未完成的目标/检查不会因迁移进入当前实现。

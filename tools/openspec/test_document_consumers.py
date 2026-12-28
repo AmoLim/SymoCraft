@@ -1,4 +1,7 @@
-"""Exercise the actual benchmark document install rules without native targets."""
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: game notice fixtures and install checks are Apache-2.0.
+"""Exercise the game's third-party source notice install rule without native targets."""
 
 from pathlib import Path
 import shutil
@@ -8,25 +11,17 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCUMENTS = {
-    "BENCHMARK-README.zh-CN.md": "tools/benchmark/README.md",
-    "THIRD-PARTY-INVENTORY.md": "docs/third-party.md",
-}
+NOTICE = "cmake/licenses/SOURCES.txt"
+INSTALL_RULES = "game/app/CMakeLists.txt"
 INSTALL_PROJECT = r'''cmake_minimum_required(VERSION 3.22)
-project(BenchmarkDocumentConsumer LANGUAGES NONE)
-if(NOT DEFINED SYMOCRAFT_REPOSITORY_ROOT)
-    message(FATAL_ERROR "A document source root is required.")
-endif()
-# Evaluate the two production declarations verbatim, not duplicated fixture rules.
-file(STRINGS "${SYMOCRAFT_REPOSITORY_ROOT}/tools/benchmark/CMakeLists.txt"
-    document_rules REGEX "^install\\(FILES ")
+project(GameDocumentConsumer LANGUAGES NONE)
+file(STRINGS "${SYMOCRAFT_REPOSITORY_ROOT}/game/app/CMakeLists.txt"
+    document_rules REGEX "^install\\(FILES .*cmake/licenses/SOURCES[.]txt")
 list(LENGTH document_rules rule_count)
-if(NOT rule_count EQUAL 2)
-    message(FATAL_ERROR "Review changed benchmark document install declarations.")
+if(NOT rule_count EQUAL 1)
+    message(FATAL_ERROR "Review the game's source notice installation rule.")
 endif()
-foreach(rule IN LISTS document_rules)
-    cmake_language(EVAL CODE "${rule}")
-endforeach()
+cmake_language(EVAL CODE "${document_rules}")
 '''
 
 
@@ -53,7 +48,7 @@ class DocumentConsumerTests(unittest.TestCase):
         self.build = self.root / "build"
         configured = subprocess.run(
             [self.cmake, "-S", str(self.project), "-B", str(self.build),
-             "-G", "Ninja", f"-DSYMOCRAFT_REPOSITORY_ROOT={repository.as_posix()}"],
+             f"-DSYMOCRAFT_REPOSITORY_ROOT={repository.as_posix()}"],
             capture_output=True, text=True, encoding="utf-8", timeout=60,
         )
         self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
@@ -67,41 +62,36 @@ class DocumentConsumerTests(unittest.TestCase):
 
     def fixture_repository(self):
         repository = self.root / "source \u6d4b\u8bd5"
-        cmake_source = repository / "tools/benchmark/CMakeLists.txt"
+        cmake_source = repository / INSTALL_RULES
         cmake_source.parent.mkdir(parents=True)
-        cmake_source.write_bytes((ROOT / "tools/benchmark/CMakeLists.txt").read_bytes())
+        cmake_source.write_bytes((ROOT / INSTALL_RULES).read_bytes())
         return repository
 
-    def test_actual_rules_install_canonical_documents_verbatim(self):
-        self.configure(ROOT)
-        installed = self.install()
-        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
-        self.assertEqual({path.name for path in self.destination.iterdir()}, set(DOCUMENTS))
-        for name, relative in DOCUMENTS.items():
-            self.assertEqual((self.destination / name).read_bytes(), (ROOT / relative).read_bytes())
-
-    def test_actual_rules_need_no_legacy_inputs(self):
-        repository = self.fixture_repository()
-        for relative in DOCUMENTS.values():
-            source = repository / relative
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_bytes((ROOT / relative).read_bytes())
-        self.assertFalse((repository / "docs/project/benchmark").exists())
-        self.assertFalse((repository / "docs/legacy").exists())
+    def assert_notice_installed(self, repository):
         self.configure(repository)
         installed = self.install()
         self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
-        for name, relative in DOCUMENTS.items():
-            self.assertEqual((self.destination / name).read_bytes(), (repository / relative).read_bytes())
+        self.assertEqual((self.destination / "licenses/SOURCES.txt").read_bytes(),
+                         (repository / NOTICE).read_bytes())
 
-    def test_actual_rules_reject_missing_canonical_source(self):
+    def test_game_installs_notice_verbatim(self):
+        self.assert_notice_installed(ROOT)
+
+    def test_game_notice_needs_no_documentation_tree(self):
         repository = self.fixture_repository()
-        (repository / "tools/benchmark/README.md").write_bytes(b"operating fixture\r\n")
+        source = repository / NOTICE
+        source.parent.mkdir(parents=True)
+        source.write_bytes((ROOT / NOTICE).read_bytes())
+        self.assertFalse((repository / "docs").exists())
+        self.assert_notice_installed(repository)
+
+    def test_missing_notice_still_fails_install(self):
+        repository = self.fixture_repository()
         self.configure(repository)
         installed = self.install()
         self.assertNotEqual(installed.returncode, 0)
-        self.assertFalse((self.destination / "THIRD-PARTY-INVENTORY.md").exists())
-        self.assertIn("third-party.md", installed.stdout + installed.stderr)
+        self.assertFalse((self.destination / "licenses/SOURCES.txt").exists())
+        self.assertIn("SOURCES.txt", installed.stdout + installed.stderr)
 
 
 if __name__ == "__main__":

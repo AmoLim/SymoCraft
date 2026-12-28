@@ -9,7 +9,7 @@ tags:
 
 ## Purpose
 
-维护 SDL3 迁移后已经存在的单窗口/输入/三种私有图形交接能力，不发布 T4 实例化目标或生产 Vulkan renderer。依据[公共头](../../../../game/modules/platform/include/symocraft/platform/window.h)、[窗口实现](../../../../game/modules/platform/src/window.cpp)、[输入 reducer](../../../../game/modules/platform/src/input_state.h)、[应用循环](../../../../game/app/src/application.cpp)及 [T2 S4 历史交接](spec.md)。旧T2正文可由全局退役材料恢复导航读取；本轮无构建/硬件输入/GPU 成绩。
+维护 SDL3 迁移后已经存在的单窗口/输入/三种私有图形交接能力，不发布 T4 实例化目标或生产 Vulkan renderer。依据[公共头](../../../../game/modules/platform/include/symocraft/platform/window.h)、[窗口实现](../../../../game/modules/platform/src/window.cpp)、[输入 reducer](../../../../game/modules/platform/src/input_state.h)、[应用循环](../../../../game/app/src/application.cpp)。本轮无构建/硬件输入/GPU 成绩。
 
 ## Requirements
 
@@ -102,9 +102,9 @@ SDL SHALL 固定本地 release-3.4.18、静态构建并只由 platform 私有消
 
 ## Rationale And Proof Boundary
 
-T2 D02/D03 选择窄 Window 适配及三模式，而不是提前完成 Runtime/Window/Application 对象化或新 renderer；D04/D05 选择固定本地 SDL 和静态部署以保持离线可复现及依赖隔离；D06 保持物理位置；D07 保留既有鼠标缩放/符号，不重选 Raw Input；D08 使用实际像素而不默认强制高 DPI，避免改变负载；D11 移除活动 GLFW但保留退休原件。当前生命周期机制与边界例外见[工程级契约](../../../architecture/engineering.md#图形与第三方边界)，不复制旧学习版 API 表。
+T2 D02/D03 选择窄 Window 适配及三模式，而不是提前完成 Runtime/Window/Application 对象化或新 renderer；D04/D05 选择固定本地 SDL 和静态部署以保持离线可复现及依赖隔离；D06 保持物理位置；D07 保留既有鼠标缩放/符号，不重选 Raw Input；D08 使用实际像素而不默认强制高 DPI，避免改变负载；D11 移除活动 GLFW但保留退休原件。当前生命周期机制与边界例外见[应用生命周期](../application-lifecycle/spec.md)和[模块边界](../module-boundaries/spec.md)，不复制旧学习版 API 表。
 
-T2 节点批准只在[验证索引](../../../verification/VERIFICATION.md#关键节点)记账。15 分钟人工/完整 DPI 条件、正式同源 Q06、首次可操作预算及 Win32 1175/Fix1 未关闭；S4 对恢复 dt=0 仅有源码核对，Benchmark 真 resize 为 partial/unavailable，Vulkan loader 实际 OS 卸载没有实测断言。FB01/MB01 的已选评价条件保留于下节，[项目范围](../../../scope/project-scope.md)维护其范围及设备门槛，不迁成已测性能通过。当前 scope 的 RTX 5070 Ti 功能范围不替代下一玩法前中低端整机门槛。
+T2 节点已获批准，未覆盖项和失败记录保持原义。15 分钟人工/完整 DPI 条件、正式同源 Q06、首次可操作预算及 Win32 1175/Fix1 未关闭；S4 对恢复 dt=0 仅有源码核对，Benchmark 真 resize 为 partial/unavailable，Vulkan loader 实际 OS 卸载没有实测断言。FB01/MB01 的已选评价条件保留于下节。RTX 5070 Ti 功能验证不能替代中低端整机实测。
 
 ## Retained Measurement And Acceptance Conditions
 

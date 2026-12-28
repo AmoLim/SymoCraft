@@ -243,7 +243,7 @@ verify-d3d12-candidate.py 保留包清单/字节/规范路径及 reparse 拒绝�
 
 2026-11-03 范围更新：下列构建/测试与操作保持原候选身份。用户要求追加退役 Files::Publish 后再验收 N1，原 N1 结论请求暂缓；新增3份准确清单及当前状态见本页末节，不从旧候选结果推定新候选验收。
 
-交付范围为S3/S4及共享退役接线：非性能YAML由foundation所属独立symocraft_document_io唯一编译；基础foundation/独立physics不反向链接YAML或Tracy。Tracy固定0.14.1官方源码、唯一STATIC client及四个薄宏，默认OFF、关闭不求值；profiling保Release优化/匹配PDB，CPU-only局部关闭client/注释，旧benchmark开启缓存明确拒绝。实现入口：[foundation构建](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/modules/foundation/CMakeLists.txt)、[profiling构建](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/modules/profiling/CMakeLists.txt)、[宏头](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/modules/profiling/include/symocraft/profiling/profiling.h)、[presets](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/CMakePresets.json)、[来源许可](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/cmake/licenses/SOURCES.txt)。
+交付范围为S3/S4及共享退役接线：非性能YAML由foundation所属独立symocraft_document_io唯一编译；基础foundation/独立physics不反向链接YAML或Tracy。Tracy固定0.14.1官方源码、唯一STATIC client及四个薄宏，默认OFF、关闭不求值；profiling保Release优化/匹配PDB，CPU-only局部关闭client/注释，旧benchmark开启缓存明确拒绝。实现入口：[foundation构建](../../../../game/modules/foundation/CMakeLists.txt)、[profiling构建](../../../../game/modules/profiling/CMakeLists.txt)、[宏头](../../../../game/modules/profiling/include/symocraft/profiling/profiling.h)、[presets](../../../../CMakePresets.json)、[来源许可](../../../../cmake/licenses/SOURCES.txt)。
 
 最终普通构建使用新n9目录、MSVC14.51.36231/SDK10.0.28000.0，Tracy/marker OFF；D3D12、Vulkan、dual的Debug/Release六组合均完整构建成功，并在GL局部迁移后刷新构建。实际CTest结果如下，不称全绿：
 
@@ -291,7 +291,7 @@ CPU-only新目录即使请求Tracy/marker ON，实际图仍不含client/SDL/plat
 
 交付为S2、S5业务CPU部分、S7应用/telemetry部分：直接static/walk/edit有界场景，无输出目录或工具前提；walk→spawn、static/edit→four-chunk及45度初态，保原实际时间/0.25秒编辑与反向恢复；隔离玩法输入，窗口局部Esc/关闭取消，尺寸失效具名失败。Application不再拥有性能Session或导出，保持0/64/2/3分类及有界幂等清理。DebugSnapshot仅FPS/间隔/实际物理TPS/坐标/后端，自有值、常量存储，无新HUD/面板。
 
-实现入口：[参数](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/app/src/startup_options.cpp)、[Application](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/app/src/application.cpp)、[快照](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/game/modules/telemetry/include/symocraft/telemetry/debug_snapshot.h)。依据包含前述参数/初态/隔离原生18项、正反编辑与50万次快照观测、应用装配/清理，以及本次最终Tracy开启态参数/场景/SimulationSession/快照4/4；关闭态CPU-only对应项亦通过。最终安装包D3D12/Vulkan各完成capture连接→断开→重连→断开，真实CPU区域/plots可读，游戏正常完成退出；另各执行无Viewer运行正常退出。支持环境未启用TRACY_NO_EXIT覆盖；不将合成事件或自动结果写成人工玩法验收。
+实现入口：[参数](../../../../game/app/src/startup_options.cpp)、[Application](../../../../game/app/src/application.cpp)、[快照](../../../../game/modules/telemetry/include/symocraft/telemetry/debug_snapshot.h)。依据包含前述参数/初态/隔离原生18项、正反编辑与50万次快照观测、应用装配/清理，以及本次最终Tracy开启态参数/场景/SimulationSession/快照4/4；关闭态CPU-only对应项亦通过。最终安装包D3D12/Vulkan各完成capture连接→断开→重连→断开，真实CPU区域/plots可读，游戏正常完成退出；另各执行无Viewer运行正常退出。支持环境未启用TRACY_NO_EXIT覆盖；不将合成事件或自动结果写成人工玩法验收。
 
 ##### N2 用户检查操作
 
@@ -324,7 +324,7 @@ CPU-only新目录即使请求Tracy/marker ON，实际图仍不含client/SDL/plat
 
 当前检查还包括同一生产库的26项完整原生批：GL回读/普通循环、双后端drawing/world-window及应用生命周期、D3D12四种故障与在途寿命、Vulkan十三种寿命/故障，全部exit0；迁移后的报告校验器通过。最终刷新后D3D12 drawing/GL再次通过，world-window曾在恢复后失去前台焦点而失败；保留该失败，经桌面工具聚焦自有窗口后独立有界复查，报告成功且父进程保存exit0，完整像素恢复/输入断言未放宽。Vulkan六种能力/WSI分支也以最终构建全部通过。shader/image故障要求实际GL初始化，坏配置按CPU预检早于窗口拒绝；纠正旧脚本前提后3/3真实检查通过，共享脚本38/38、developer19/19。没有用删除有效测试使结果变绿。
 
-操作与复核入口：[工具说明](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/scripts/README.md#profiling-build)、[renderer机制](../../../architecture/renderer.md)、[app机制](../../../architecture/app.md)。原始工具轨迹、回放图片和临时检查只存out工作存储，本记录不新增附件链。尚未获得N1/N2/N3人工验收，也未补填人工框、恢复长测/其他机器采样或执行整体验收、行为规格同步与归档；三份主规格只修复已删除源码/架构的导航目标，未同步本change的行为增量。
+操作与复核入口：[工具说明](../../../../scripts/README.md#profiling-build)、[renderer](../../specs/renderer/spec.md)、[应用生命周期](../../specs/application-lifecycle/spec.md)。原始工具轨迹、回放图片和临时检查只存out工作存储，本记录不新增附件链。尚未获得N1/N2/N3人工验收，也未补填人工框、恢复长测/其他机器采样或执行整体验收、行为规格同步与归档；三份主规格只修复已删除源码/架构的导航目标，未同步本change的行为增量。
 
 ##### N3 用户检查操作
 
@@ -337,7 +337,7 @@ N2取得明确结论后交接本节点。沿用N2/N3共享的人工时限；可�
 
 在Event Browser选择world中的实际draw，检查Texture Viewer的atlas及适用层、Mesh Viewer的真实网格和颜色输出，确认对应场景没有明显缺几何、错材质或翻转。static/edit捕获有selection事件，walk本次视线未选中方块，缺少selection不是伪造空工作组的理由；world和resolve.msaa及持久mesh/atlas/present资源名应可定位。两API必须分别回放，不能以文件存在或另一API代替。
 
-关闭当前捕获即可结束本次只读复查，不需要全局注入、改loader注册或重新构建。新捕获的启动参数、工作目录和可选Vulkan子进程层路径见[工具操作](G:/Sandbox/Worktrees/integrate-renderdoc-tracy/Symocraft/scripts/README.md#profiling-build)。未完成、异常和时限到达均如实反馈；明确给出N3通过并保留问题，或列出修正/补证项。工具画面观察不构成逐像素容差、正式性能预算或整体用户批准。
+关闭当前捕获即可结束本次只读复查，不需要全局注入、改loader注册或重新构建。新捕获的启动参数、工作目录和可选Vulkan子进程层路径见[工具操作](../../../../scripts/README.md#profiling-build)。未完成、异常和时限到达均如实反馈；明确给出N3通过并保留问题，或列出修正/补证项。工具画面观察不构成逐像素容差、正式性能预算或整体用户批准。
 
 ### 主工作区文档审阅位置
 

@@ -11,7 +11,7 @@ tags:
 
 M3/T5 已验收，接受的 EnTT、SimulationSession 与 DBG01 配套已同步主工作区。后续性能诊断改用成熟工具，避免继续维护自有逐帧采集、统计、文件协议与 benchmark 产品。提案起点由 [Application](../../../../game/app/src/application.cpp)、[GameRenderer](../../../../game/app/src/game_renderer.cpp) 与旧Performance::Session联合维护该链，普通游戏也承担采样成本；旧实现已在S8按准确清单授权退役，点时机制/结果从[T4验证](../archive/2026-10-19-m3-t4-application-simulation/verification.md)恢复。
 
-本 change 落实聊天中已选 B（仅 P1–P3）及 A（旧 benchmark 同步退役）：RenderDoc 负责帧内图形诊断，Tracy 负责 CPU 时间线与计数，telemetry 只保留必要调试数值。以[当前范围](../../../scope/project-scope.md)、[模块边界](../../specs/module-boundaries/spec.md)、[renderer](../../specs/renderer/spec.md) 和 [telemetry 生命周期](../../specs/telemetry-lifecycle/spec.md)为依据；目标不是已实现行为，也不是新的实施或 Git 授权。
+本 change 落实聊天中已选 B（仅 P1–P3）及 A（旧 benchmark 同步退役）：RenderDoc 负责帧内图形诊断，Tracy 负责 CPU 时间线与计数，telemetry 只保留必要调试数值。以[诊断场景](../../specs/development-profiling/spec.md)、[模块边界](../../specs/module-boundaries/spec.md)、[renderer](../../specs/renderer/spec.md) 和 [telemetry 生命周期](../../specs/telemetry-lifecycle/spec.md)为依据；目标不是已实现行为，也不是新的实施或 Git 授权。
 
 2026-11-03 用户追加确认：将无生产调用方的 Files::Publish 及专属测试纳入退役目标，复用 [foundation-files](../../specs/foundation-files/spec.md) 能力路径更新增量。原先“保留 Publish”的规划边界由此替代；保留历史故障和 Fix1 记录，先更新规格与准确清单，再实际退役和重新提交 N1。外部工具负责性能/图形诊断，不替代仍有效的业务正确性测试。
 

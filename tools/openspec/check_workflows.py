@@ -1,16 +1,18 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Existing code through a6620be9e3e6fbc4a06244686d971b6e6ce754a9: MIT (LICENSE-MIT).
+# Modified 2026-12-28: active change discovery, CLI compatibility and workflow
+# checks for current roles, archives, skill refresh and links are Apache-2.0.
 """Exercise the installed CLI in isolated fixtures, then audit project documents."""
 
 import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from urllib.parse import unquote
 
 sys.dont_write_bytecode = True
 from run import PLANNING_ROOT, cli_environment, discover_cli
@@ -112,7 +114,9 @@ class Workflows(unittest.TestCase):
     def test_installed_version(self):
         result = execute([NODE, str(CLI), '--version'], ROOT)
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), '1.14.1')
+        package = json.loads((CLI.parent.parent / 'package.json').read_text(encoding='utf-8'))
+        self.assertEqual(package['name'], '@fission-ai/openspec')
+        self.assertEqual(result.stdout.strip(), package['version'])
 
     def test_schema_structure_and_project_resolution(self):
         result = cli('schema', 'validate', '--json')
@@ -130,7 +134,9 @@ class Workflows(unittest.TestCase):
             self.assertIn('../AGENTS.md', result['instruction'])
             self.assertIn('Proposal 前的规格预读', result['instruction'])
             self.assertTrue(any('规格预读' in item for item in result['rules']))
-            self.assertIn('DOCUMENTATION_MAP.md', result['context'])
+            self.assertIn('用户负责游戏方向、开发进度和验收', result['context'])
+            self.assertIn('Agent 负责 OpenSpec、实施和技术验证', result['context'])
+            self.assertIn('不自行设置里程碑或编代号', result['context'])
             self.assertIn('Planning root is docs', result['context'])
             self.assertTrue((self.fixture / '../AGENTS.md').resolve().is_file())
 
@@ -184,36 +190,41 @@ class Workflows(unittest.TestCase):
         result = cli('schema', 'validate', 'broken', '--json', cwd=self.fixture, expected=1)
         self.assertFalse(result['valid'])
 
-    def test_migration_state_and_native_edit_scope(self):
+    def test_strict_project_validation(self):
         result = cli('validate', '--all', '--strict', '--json')
         self.assertEqual(result['summary']['totals']['failed'], 0)
-        for name in ('m3-t3-renderer', 'm3-t4-application-simulation', 'm3-t2-publication-fix1'):
-            status = cli('status', '--change', name, '--json')
-            self.assertEqual(status['schemaName'], 'symocraft-full')
-            self.assertEqual([Path(path).resolve() for path in status['actionContext']['allowedEditRoots']],
-                             [PLANNING_ROOT])
-            progress = cli('instructions', 'apply', '--change', name, '--json')
-            self.assertGreater(progress['progress']['remaining'], 0)
-            self.assertIn('confirm current authorization for the C++ code root', progress['context'])
+
+    def test_active_changes_and_native_edit_scope(self):
+        for change in self.project_entry('list', '--json')['changes']:
+            name = change['name']
+            with self.subTest(change=name):
+                status = cli('status', '--change', name, '--json')
+                self.assertIn(status['schemaName'], ('symocraft-lite', 'symocraft-full'))
+                self.assertEqual([Path(path).resolve() for path in status['actionContext']['allowedEditRoots']],
+                                 [PLANNING_ROOT])
+                progress = cli('instructions', 'apply', '--change', name, '--json')
+                self.assertEqual(progress['progress']['total'], change['totalTasks'])
+                self.assertEqual(progress['progress']['complete'], change['completedTasks'])
+                self.assertIn('confirm current authorization for the C++ code root', progress['context'])
         self.assertTrue(list((PLANNING_ROOT / 'openspec/specs').glob('**/spec.md')))
 
     def test_preserved_acceptance_and_decision_identities(self):
-        changes = PLANNING_ROOT / 'openspec/changes'
+        changes = PLANNING_ROOT / 'openspec/changes/archive'
         for name, acceptance_count, decision_count in (
-                ('m3-t3-renderer', 19, 2), ('m3-t4-application-simulation', 27, 13)):
+                ('2026-10-19-m3-t3-renderer', 19, 2), ('2026-10-19-m3-t4-application-simulation', 27, 13)):
             specs = '\n'.join(path.read_text(encoding='utf-8') for path in (changes / name / 'specs').rglob('*.md'))
             decisions = (changes / name / 'decisions.md').read_text(encoding='utf-8')
             for number in range(1, acceptance_count + 1):
                 self.assertRegex(specs, rf'(?<![A-Za-z0-9])A{number:02d}(?![0-9])', name)
             for number in range(1, decision_count + 1):
                 self.assertIn(f'D{number:02d}', decisions)
-        t3 = (changes / 'm3-t3-renderer/tasks.md').read_text(encoding='utf-8')
+        t3 = (changes / '2026-10-19-m3-t3-renderer/tasks.md').read_text(encoding='utf-8')
         for number in range(8, 16):
             self.assertIn(f'T3-M{number:02d}', t3)
-        t4 = (changes / 'm3-t4-application-simulation/decisions.md').read_text(encoding='utf-8')
+        t4 = (changes / '2026-10-19-m3-t4-application-simulation/decisions.md').read_text(encoding='utf-8')
         for number in range(1, 5):
             self.assertIn(f'Q{number:02d}', t4)
-        fix = (changes / 'm3-t2-publication-fix1/tasks.md').read_text(encoding='utf-8')
+        fix = (changes / '2026-11-03-m3-t2-publication-fix1/tasks.md').read_text(encoding='utf-8')
         for number in range(1, 8):
             self.assertIn(f'V{number:02d}', fix)
 
@@ -222,9 +233,8 @@ class Workflows(unittest.TestCase):
         self.assertFalse((PLANNING_ROOT / '.agents').exists())
         missing = cli('list', '--json', cwd=ROOT, expected=1)
         self.assertIsNone(missing['root'])
-        expected_changes = {'m3-t3-renderer', 'm3-t4-application-simulation', 'm3-t2-publication-fix1'}
-        if CHANGE.parent == PLANNING_ROOT / 'openspec/changes':
-            expected_changes.add('docs-openspec-migration')
+        expected_changes = {path.name for path in (PLANNING_ROOT / 'openspec/changes').iterdir()
+                            if path.is_dir() and path.name != 'archive'}
         for cwd in (ROOT, PLANNING_ROOT, CHANGE):
             via_entry = self.project_entry('list', '--json', cwd=cwd)
             self.assertEqual(Path(via_entry['root']['path']).resolve(), PLANNING_ROOT)
@@ -281,13 +291,21 @@ class Workflows(unittest.TestCase):
         put(self.repository, '.agents/skills/local-helper/SKILL.md', 'Unrelated skill; preserve exactly.\n')
         config_home = self.repository / 'user-config'
         put(config_home, 'openspec/config.json', '{"profile":"core","delivery":"skills","featureFlags":{}}\n')
-        before = {path.relative_to(self.repository): path.read_bytes()
-                  for path in self.repository.rglob('*') if path.is_file()}
+
+        def snapshot():
+            return {path.relative_to(self.repository): path.read_bytes()
+                    for path in self.repository.rglob('*') if path.is_file()}
+
+        before = snapshot()
         with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config_home)}):
             self.project_entry('update', '--force', repository=self.repository, as_json=False)
-        after = {path.relative_to(self.repository): path.read_bytes()
-                 for path in self.repository.rglob('*') if path.is_file()}
-        self.assertEqual(before, after)
+            after = snapshot()
+            self.assertEqual(before.keys(), after.keys())
+            for path, content in before.items():
+                if not path.match('.agents/skills/openspec-*/SKILL.md'):
+                    self.assertEqual(after[path], content, path)
+            self.project_entry('update', '--force', repository=self.repository, as_json=False)
+            self.assertEqual(snapshot(), after)
         self.assertFalse((self.fixture / '.agents').exists())
         self.assertFalse((self.repository / 'openspec').exists())
         self.project_entry('update', 'docs', repository=self.repository, expected=1, as_json=False)
@@ -465,37 +483,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
 
     def test_current_document_links(self):
-        import evidence_paths
+        import check_documents
 
-        files = [ROOT / 'AGENTS.md', ROOT / 'README.md', ROOT / 'docs/DOCUMENTATION_MAP.md']
-        files += list((ROOT / 'docs/scope').glob('*.md'))
-        files += list((ROOT / 'docs/verification').glob('*.md'))
-        changes = PLANNING_ROOT / 'openspec/changes'
-        files += [path for path in changes.rglob('*.md') if path.relative_to(changes).parts[0] != 'archive']
-        files += list((PLANNING_ROOT / 'openspec/specs').rglob('*.md'))
-        files += [ROOT / 'docs/README.md']
-        relocations = {}
-        if CHANGE.parent.name == 'archive':
-            registry = json.loads((ROOT / evidence_paths.REGISTRY).read_text(encoding='utf-8'))
-            relocations = evidence_paths.change_archive_relocations(ROOT, registry)
-            self.assertEqual(set(relocations.values()), set(CHANGE.iterdir()))
-            files += [path for path in relocations.values() if path.suffix == '.md']
-        original_sources = {target: source for source, target in relocations.items()}
-        for source in files:
-            text = source.read_text(encoding='utf-8')
-            for target in re.findall(r'\[[^\]\n]*\]\(([^)\n]+)\)', text):
-                if re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
-                    continue
-                target = target.strip('<>')
-                path, _, anchor = target.partition('#')
-                base = original_sources.get(source, source).parent
-                resolved = (base / unquote(path)).resolve() if path else source
-                if not resolved.exists() and source in original_sources and resolved in relocations:
-                    resolved = relocations[resolved]
-                self.assertTrue(resolved.is_relative_to(ROOT), f'Out-of-project link: {source}: {target}')
-                self.assertTrue(resolved.exists(), f'Broken link: {source}: {target}')
-                if anchor.startswith(('s-', 'sp-v')):
-                    self.assertIn(f'id="{anchor}"', resolved.read_text(encoding='utf-8'))
+        result = check_documents.audit()
+        self.assertGreater(result['links'], 0)
+        self.assertEqual(result['errors'], [])
 
 
 if __name__ == '__main__':
