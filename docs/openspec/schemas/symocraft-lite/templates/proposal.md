@@ -1,6 +1,6 @@
 ## Why
 
-<!-- State intent and link the existing contract or scope. Do not copy it. -->
+<!-- State the user's intent and link relevant specs. -->
 
 ## What Changes
 

@@ -13,7 +13,7 @@ artifacts:
       Include Why, What Changes, Capabilities, Impact and a short implementation checklist.
       This file owns both the short design and tasks; do not create parallel design.md or tasks.md.
       Use unchecked tasks until work and its agreed checks actually complete.
-      Follow DOCUMENTATION_MAP.md budgets and authorization boundaries. Do not add N/A placeholders.
+      Follow the user-defined scope. Do not set milestones, assign project codes or record user acceptance.
     requires: []
   - id: specs
     generates: specs/**/*.md

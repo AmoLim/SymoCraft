@@ -1,41 +1,24 @@
 schema: symocraft-lite
 
 context: |
-  Symocraft is a Windows x64 C++20 voxel game using MSVC, CMake/Ninja and SDL3.
-  Default game renderer is D3D12; legacy OpenGL 4.6 is an explicit transition path.
-  Vulkan and overall T3 were approved on 2026-10-17 for the local RTX 5070 Ti scope; the accepted T3 code is now synchronized to local feature-refactoring. D3D12 remains default, Vulkan is opt-in, and OpenGL is retained. This does not merge the independent T4 worktree.
-  A compute service is not implemented. The T4 worktree connects the internal CPU physics target through SimulationSession; docs synchronization does not merge production code into this checkout.
-  On 2026-10-17, accepted upstream T3 commit 604c2b58 was source-integrated into the separate T4 worktree, retaining its instance lifecycle and sealed telemetry. F remains T3-only; this is not a Git merge or T4 acceptance. Current candidate identity and refreshed checks belong to T4 verification.md.
-  Planning root is docs; the implementation root is its parent, not the CLI root.
-  Rules are ../AGENTS.md and DOCUMENTATION_MAP.md (relative to planning root).
-  Each proposing Agent independently executes ../AGENTS.md section Proposal 前的规格预读.
-  Use the project-root Python tools/openspec/run.py entry for all OpenSpec commands.
-  Native actionContext.allowedEditRoots lists docs only: before apply, confirm current authorization for the C++ code root. Never rewrite CLI output.
-  Default symocraft-lite; explicitly choose symocraft-full for complex tasks.
-  Write Chinese content; retain structural English headers, SHALL/MUST and WHEN/THEN.
-  Current specs are a bounded, code-reviewed baseline, not a claim of full repository or runtime validation.
-  T2 approval does not close publication risks. Fix1 remains paused. R3 D3D12 was approved and default switch authorized on 2026-10-12. R4/Vulkan and overall T3 were approved on 2026-10-17 after the focused paired budget passed; historical failures and unrun boundary/regression, long-duration, clean-machine and lower-end coverage remain explicit risks, not passing tests.
-  T4 full production migration was explicitly authorized in this chat on 2026-10-15, following the earlier local CPU/ECS delivery. Combination checks belong to the implementer; new design conflicts or scope expansion require confirmation. This is not acceptance or T5 authorization.
-  On 2026-10-19, the user explicitly approved overall T4 completion for the local RTX 5070 Ti candidate, retaining the documented failures and coverage risks, and requested its change archive. This later decision supersedes pending-acceptance wording, not historical results; Fix1 remains paused, F production code is not merged, and T5/Git operations are not authorized. The user then explicitly selected spec sync followed by archive: the five T4 delta specs are synchronized and T4 is archived under 2026-10-19-m3-t4-application-simulation; T3 and Fix1 remain untouched as active changes.
-  On 2026-10-19, the user explicitly selected T3 main-spec sync and archive. Renderer now includes the completed T3 delta, and m3-t3-renderer is archived as 2026-10-19-m3-t3-renderer in this worktree; it is no longer active. This operation does not authorize Git writes, GL removal, new tests or changes to independent T4/T5 work.
-  Current source state after the later explicit 2026-10-19 user request: accepted T4 production sources and necessary build/test support are synchronized from E to the F feature-refactoring working tree. Earlier T3-only/docs-only sentences describe their historical points, not the current F source state. No Git commit/merge, T5 implementation, Fix1 resumption, new performance sampling or manual acceptance was performed. Old compiler caches and frozen archives remain unchanged.
-  Migration is not implementation, Git write, real sync/archive or acceptance authorization.
-  Latest decision on 2026-10-25: the user explicitly accepted T5 and overall M3 with documented risks retained, then separately selected main-spec sync followed by T5 archive. The ecs and module-boundaries deltas are synchronized; T5 is archived as 2026-10-25-m3-t5-ecs-memory and is not active. T5 production code remains in the E refactor-ecs-memory worktree; F still has accepted T4 sources, not the new ECS. Other-machine Y9000P/GTX1650 benchmarks are deferred until modern performance analysis tools are integrated, no longer a pre-gameplay implementation gate; they remain unrun. This does not select/integrate a profiler, authorize new gameplay or Git operations, resume Fix1, or turn retained risks into passing tests.
-  Each change keeps one verification.md; no attachments or raw data unless explicitly required. It archives with the change; existing frozen evidence stays untouched.
-  Subsequent explicit production-sync authorization on 2026-10-25: accepted T5 sources and necessary build/test support are now synchronized from E to F, including EnTT, DBG01, caller migration and the exact five retired ECS files' removal. Existing dirty documents and unrelated work are preserved. Earlier E-only/F-T4 statements are historical; this does not reopen the archived change, authorize game runs or Git operations, or prove retained risks fixed. Fresh-directory non-game checks are recorded in the same T5 verification.md.
-  On 2026-11-03 the user explicitly cancelled publication Fix1 because Files::Publish is being retired, and authorized archive without spec sync despite 14 incomplete tasks. It is archived as 2026-11-03-m3-t2-publication-fix1; older paused/active references above are historical. No root cause, reliability fix or V01-V07 pass is claimed. The integrate-renderdoc-tracy change owns actual API retirement and renewed N1 verification; historical failures and diagnostic materials remain.
-  verification/VERIFICATION.md contains only key-node approvals and navigation, not detailed results. Architecture owns current correctness mechanisms, not a duplicate spec.
-  Automation uses Python standard library. No game npm dependency, UE assumptions, source-project IDs or global configuration edits.
-  Latest 2026-11-16: the user explicitly accepted promote-physics-module and authorized its current commit batch plus physics-core/module-boundaries main-spec sync. The accepted formal owner is game/modules/physics in G:/Sandbox/Worktrees/promote-physics-module/Symocraft; main-checkout sources remain under simulation/physics until separate production propagation. This does not authorize NPC implementation, push/merge or archive.
-  Subsequent explicit 2026-11-16 authorization: promote-physics-module is archived as 2026-11-16-promote-physics-module after both deltas were verified already synced and all five tasks complete. The user authorized a separate archive commit in the current managed worktree; main-checkout documents are synchronized without production propagation, branch movement, staging changes or push/merge.
+  Symocraft 是 Windows x64 单机体素游戏，使用 C++20、MSVC、CMake/Ninja 和 SDL3。
+  默认使用 D3D12，可选 Vulkan，OpenGL 4.6 用于过渡和回归。
+  用户负责游戏方向、开发进度和验收。Agent 负责 OpenSpec、实施和技术验证。
+  优先级、排期和里程碑由用户决定。Agent 不自行设置里程碑或编代号，不代替用户验收。
+  变更名用描述工作的 kebab-case 短语，保留已有历史标识。
+  以仓库根 AGENTS.md 为准，使用 python tools/openspec/run.py 执行命令。
+  Planning root is docs. The code root is its parent. Native allowedEditRoots lists docs only.
+  Before apply, confirm current authorization for the C++ code root. Never rewrite CLI output.
+  正文用中文，保留 OpenSpec 英文结构、SHALL/MUST 和 WHEN/THEN。
+  默认只使用所选 schema 的文件。技术验证结果、未测项和风险在对话中报告。
 
 rules:
   proposal:
-    - Execute the 规格预读 process in ../AGENTS.md independently before drafting or materially revising; link relevant current specs and dependencies.
-    - Keep one canonical plan; preserve current authority and distinguish target, implementation, verification and approval.
+    - 按 ../AGENTS.md 中的「Proposal 前的规格预读」核对现役规格及相关变更，说明用户确定的范围与依赖。
+    - 普通变更用 symocraft-lite，在 proposal.md 写简要方案和唯一技术清单。复杂变更用 symocraft-full。
   specs:
-    - Preserve stable task-qualified acceptance IDs and all still-valid scenarios. Do not invent behavior or promote unimplemented targets to current specs.
+    - 复用已有 capability 路径，保留仍适用的场景。未实现的目标只写在变更中。
   design:
-    - Preserve correctness-relevant ownership, lifetime, invalidation, failure states, threading and synchronization. No function-by-function learning catalogue.
+    - 在 design.md 说明必要的方案取舍、所有权、生命周期、失效条件、失败状态和同步约束。
   tasks:
-    - Mark only demonstrated implementation/checks complete. Do not turn historical authorization, document migration or planningComplete into approval.
+    - 按依赖列出实施与技术验证任务，仅勾选已完成的技术工作。任务完成和校验通过均不代表用户验收。

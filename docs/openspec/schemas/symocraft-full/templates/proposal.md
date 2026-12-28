@@ -1,6 +1,6 @@
 ## Why
 
-<!-- Intent and links to scope or existing contracts. -->
+<!-- User intent and links to existing contracts. -->
 
 ## What Changes
 

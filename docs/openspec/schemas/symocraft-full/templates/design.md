@@ -1,6 +1,6 @@
 ## Context
 
-<!-- Distinguish observed implementation from target; link scope and specs. -->
+<!-- Distinguish observed implementation from target; link relevant specs. -->
 
 ## Technical Approach
 
@@ -8,7 +8,7 @@
 
 ## Decisions
 
-<!-- Important choices and trade-offs, or link a single decisions.md with stable IDs. -->
+<!-- Explain important choices and trade-offs here. -->
 
 ## Risks And Compatibility
 

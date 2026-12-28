@@ -1,3 +1,3 @@
 ## Implementation
 
-<!-- One checklist, concrete work with dependencies and acceptance references. Use - [ ]. -->
+<!-- One checklist for implementation and technical checks, ordered by dependency. Use - [ ]. -->
