@@ -4,12 +4,6 @@
 # Preserve SDL3 source archive bytes, including original line endings.
 /vendor/sdl3/** -text
 
-# Preserve the immutable R1 review copies for their recorded SHA256 identities.
-/docs/milestones/m3-t3/evidence/r1/review-20261009-001/** -text
-
-# Preserve migrated frozen verification payloads and their SHA256 identities.
-/docs/verification/archive/** -text
-
 # Preserve original profiler sources and the fixed EnTT license bytes.
 /vendor/tracy/** -text
 /vendor/entt/LICENSE -text
