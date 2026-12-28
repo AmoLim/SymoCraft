@@ -7,7 +7,7 @@ tags:
 
 ## Why
 
-游戏入口、D3D12 后端和构建脚本分别指定方块与选框的 shader。增加一次水面绘制会牵动这些组件。先让 Symocraft 自己的管线拥有绘制步骤和 shader，再在管线内依次实现倒影、透明度和起伏。[项目范围](../../../scope/project-scope.md)
+游戏入口、D3D12 后端和构建脚本分别指定方块与选框的 shader。增加一次水面绘制会牵动这些组件。先让 Symocraft 自己的管线拥有绘制步骤和 shader，再在管线内依次实现倒影、透明度和起伏。[渲染规格](../../specs/renderer/spec.md)
 
 ## What Changes
 
