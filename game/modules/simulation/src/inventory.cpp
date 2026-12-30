@@ -8,6 +8,45 @@
 #include <unordered_map>
 
 namespace SymoCraft::Simulation {
+    namespace {
+        int Number(const Data::Value& node, std::string_view name) {
+            const auto& value = node[name].storage();
+            if (auto n = std::get_if<std::uint64_t>(&value); n && *n <= INT_MAX) return static_cast<int>(*n);
+            if (auto n = std::get_if<std::int64_t>(&value); n && *n >= 0 && *n <= INT_MAX) return static_cast<int>(*n);
+            throw std::invalid_argument("Invalid inventory number: " + std::string(name));
+        }
+    }
+    InventoryConfig InventoryConfig::FromDocument(const Data::Value& data) {
+        InventoryConfig config;
+        config.columns = Number(data, "columns");
+        config.rows = Number(data, "rows");
+        config.hotbar_slots = Number(data, "hotbar_slots");
+        config.npc_cells = Number(data, "npc_cells");
+        for (const auto& node : std::get<Data::Value::Sequence>(data["items"].storage())) {
+            ItemDefinition item;
+            item.id = node["id"].as<std::string>();
+            item.category = node["category"].as<std::string>();
+            item.width = Number(node, "width");
+            item.height = Number(node, "height");
+            item.stack_limit = Number(node, "limit");
+            item.rotatable = std::get<bool>(node["rotate"].storage());
+            if (node["slot"]) {
+                auto slot = node["slot"].as<std::string>();
+                if (slot == "back") item.slot = EquipmentSlot::Back;
+                else if (slot == "waist") item.slot = EquipmentSlot::Waist;
+                else throw std::invalid_argument("Unknown equipment slot for " + item.id);
+            }
+            if (node["extra_rows"]) item.extra_rows = Number(node, "extra_rows");
+            if (node["extra_slots"]) item.extra_slots = Number(node, "extra_slots");
+            config.items.push_back(std::move(item));
+        }
+        for (const auto& node : std::get<Data::Value::Sequence>(data["initial"].storage()))
+            config.initial_player.push_back({node["id"].as<std::string>(), static_cast<std::uint64_t>(Number(node, "count"))});
+        for (const auto& id : std::get<Data::Value::Sequence>(data["hotbar"].storage()))
+            config.initial_bindings.push_back(id.as<std::string>());
+        return config;
+    }
+
     const ItemDefinition* InventoryConfig::Find(std::string_view id) const {
         for (const auto& item : items) if (item.id == id) return &item;
         return nullptr;

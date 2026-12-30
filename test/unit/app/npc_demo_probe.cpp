@@ -59,6 +59,7 @@ struct Probe {
         Require(s.round > round, "Replay did not advance round"); round=s.round;
         Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 12 && s.target_blocks[1] == 12,
                 "Replay did not restore actual resource blocks");
+        Require(s.ground.empty() && s.pickups.empty(), "Replay retained old drops or pickups");
         unsigned humans=0,zombies=0;
         for (const auto& npc:s.npcs) {
             humans += npc.kind == Simulation::NpcKind::Human;
@@ -70,24 +71,29 @@ struct Probe {
         Require(humans == (s.contest ? 2u : 1u) && zombies == 1, "Wrong demo scene population");
     }
     static void Completed(const DemoSnapshot& s) {
-        unsigned succeeded=0,failed=0;
+        Require(s.ground.empty() && s.pickups.size()==1 && s.pickups.front().item==Simulation::ItemAmount{"wood",2},
+                "Completed before first pickup or duplicated product");
+        unsigned succeeded=0,failed=0,collectors=0;
         for (const auto& npc:s.npcs) {
             if (npc.kind == Simulation::NpcKind::Zombie) {
                 Require(npc.action.phase == Simulation::ActionPhase::Idle && npc.resources.empty(), "Zombie left Idle");
                 continue;
             }
+            if (npc.entity == s.pickups.front().actor) {
+                ++collectors;
+                Require(npc.resources.size()==1 && npc.resources[0].resource_id=="wood" && npc.resources[0].quantity==2,
+                        "Actual collector stock disagrees with pickup");
+            } else Require(npc.resources.empty(), "Credited a non-collector");
             if (npc.action.phase == Simulation::ActionPhase::Succeeded) {
                 ++succeeded;
-                Require(npc.resources.size() == 1 && npc.resources.front().resource_id == "wood" &&
-                        npc.resources.front().quantity == 2, "Winner missing exactly one real resource credit");
             } else {
                 ++failed;
                 Require(npc.action.phase == Simulation::ActionPhase::Failed &&
-                        npc.action.failure == Simulation::ActionFailure::InvalidTarget && npc.resources.empty(),
-                        "Contest loser received credit or wrong terminal");
+                        npc.action.failure == Simulation::ActionFailure::InvalidTarget,
+                        "Contest loser has wrong terminal");
             }
         }
-        Require(succeeded == 1 && failed == (s.contest ? 1u : 0u), "Incorrect demo settlement");
+        Require(collectors == 1 && succeeded == 1 && failed == (s.contest ? 1u : 0u), "Incorrect demo settlement");
         Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 1 && s.target_blocks[1] == 12,
                 "Settlement does not match real World removal");
     }

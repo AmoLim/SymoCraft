@@ -8,6 +8,7 @@
 #include <symocraft/simulation/player_math.h>
 #include "physics_adapter.h"
 #include "npc_runtime.h"
+#include "item_drops.h"
 #include "inventory_internal.h"
 #include "diagnostics/session_diagnostics.h"
 #include "diagnostics/npc_diagnostics.h"
@@ -73,6 +74,10 @@ namespace SymoCraft::Simulation {
         std::unique_ptr<Detail::NpcRuntime> npcs;
         std::uint64_t identity = NextSessionIdentity();
         std::uint64_t frame_id{};
+        Detail::DropRuntime drops;
+        std::optional<World::HarvestTarget> pending_target;
+        ActionFailure player_failure{};
+        bool advancing{};
         bool pending_frame = false;
         std::optional<World::EditRequest> pending_edit;
 
@@ -97,7 +102,8 @@ namespace SymoCraft::Simulation {
     SimulationSession::SimulationSession(std::unique_ptr<Impl> implementation) : impl_(std::move(implementation)) {}
     SimulationSession::~SimulationSession() = default;
     std::unique_ptr<SimulationSession> SimulationSession::Create(ECS::Registry& registry,
-        const World::VoxelWorld& world, PlayerPose initial, InventoryConfig inventory) {
+        const World::VoxelWorld& world, PlayerPose initial, InventoryConfig inventory,
+        std::optional<DropSettings> drops) {
         if (!PlayerMath::IsFinite(initial.position) || !std::isfinite(initial.yaw) ||
             !std::isfinite(initial.pitch) || std::abs(initial.pitch) > 89.0f)
             throw Rejected("CreateSession: initial pose is invalid");
@@ -108,6 +114,8 @@ namespace SymoCraft::Simulation {
             !registry.IsComponentRegistered<Character::PlayerComponent>())
             throw Rejected("CreateSession: caller must register all player components");
         Detail::ValidateInventory(inventory);
+        Detail::DropRuntime runtime;
+        if (drops) runtime = Detail::DropRuntime(world, inventory, *drops);
         auto initial_items = Detail::InitialInventory(inventory, true, inventory.initial_player);
         registry.RegisterComponent<InventoryStock>("InventoryStock");
         registry.RegisterComponent<PlayerInventory>("PlayerInventory");
@@ -115,6 +123,7 @@ namespace SymoCraft::Simulation {
         registry.Emplace<InventoryStock>(player, std::move(initial_items.stock));
         registry.Emplace<PlayerInventory>(player, std::move(*initial_items.player));
         auto implementation = std::make_unique<Impl>(registry, world, player);
+        implementation->drops = std::move(runtime);
         implementation->inventory = std::move(inventory);
         TransformSystem::Update(registry);
         static_cast<void>(ReadPose(registry, player));
@@ -159,6 +168,10 @@ namespace SymoCraft::Simulation {
     InventoryError SimulationSession::TransferInventory(InventoryVersion version, Transfer direction,
                                                        std::span<const ItemAmount> batch) {
         impl_->Editable();
+        return TransferAtBoundary(version, direction, batch);
+    }
+    InventoryError SimulationSession::TransferAtBoundary(InventoryVersion version, Transfer direction,
+                                                        std::span<const ItemAmount> batch) {
         if (version != VersionOf(version.actor)) return InventoryError::Stale;
         auto draft = InspectInventory(version.actor);
         auto error = Detail::TransferItems(impl_->inventory, draft, direction, batch);
@@ -178,6 +191,7 @@ namespace SymoCraft::Simulation {
     ActionId SimulationSession::StartHarvest(ECS::EntityId entity, World::BlockCoord target) {
         if (impl_->state != SessionState::Ready || impl_->pending_frame || !impl_->npcs)
             throw Rejected("StartHarvest: session is not at an editable boundary");
+        if (!impl_->drops.Enabled()) throw Rejected("StartHarvest requires gameplay drop rules");
         return impl_->npcs->Start(entity, target);
     }
     void SimulationSession::CancelAction(ECS::EntityId entity, ActionId action) {
@@ -201,30 +215,41 @@ namespace SymoCraft::Simulation {
         if (impl_->state != SessionState::Ready || !impl_->pending_frame || &world != &impl_->world ||
             result.frame_owner != impl_->identity || result.frame_id != impl_->frame_id)
             throw Rejected("CommitFrame: stale, foreign or consumed frame batch");
-        impl_->pending_frame = false;
+        auto& state = *impl_;
         try {
-            if (impl_->pending_edit) world.TryEdit(*impl_->pending_edit);
-            impl_->pending_edit.reset();
-            impl_->npcs->Commit(world);
+            state.player_failure = ActionFailure::None;
+            if (state.pending_edit) {
+                if (state.pending_edit->operation == World::EditOperation::Remove && state.drops.Enabled())
+                    state.player_failure = state.pending_target
+                        ? state.drops.Remove(world, *state.pending_target, state.player, 0)
+                        : ActionFailure::InvalidTarget;
+                else if (!world.TryEdit(*state.pending_edit).Accepted())
+                    state.player_failure = ActionFailure::WorldRejected;
+            }
+            if (state.npcs) state.npcs->Commit(world, state.drops);
+            state.drops.Collect(*this, state.registry, world, state.identity, state.frame_id, state.advancing);
+            state.pending_edit.reset();
+            state.pending_target.reset();
+            state.pending_frame = false;
         } catch (...) {
-            impl_->state = SessionState::Failed;
+            state.state = SessionState::Failed;
             throw;
         }
     }
-    void Detail::NpcDiagnosticsAdapter::SetResource(SimulationSession& session, ECS::EntityId entity,
-                                                   std::string resource, std::uint64_t quantity) {
-        if (session.impl_->state != SessionState::Ready || session.impl_->pending_frame || !session.impl_->npcs)
-            throw Rejected("NPC test setup requires an editable session");
-        auto& values = session.impl_->npcs->Require(entity).resources;
-        const auto entry = std::lower_bound(values.begin(), values.end(), resource,
-            [](const auto& value, const auto& key) { return value.resource_id < key; });
-        if (entry != values.end() && entry->resource_id == resource) entry->quantity = quantity;
-        else values.insert(entry, {std::move(resource), quantity});
+    std::vector<ItemDrop> SimulationSession::Drops() const { return impl_->drops.Snapshot(); }
+    std::vector<Pickup> SimulationSession::LastPickups() const { return impl_->drops.Pickups(); }
+    ActionFailure SimulationSession::LastPlayerFailure() const noexcept { return impl_->player_failure; }
+    void Detail::NpcDiagnosticsAdapter::Inject(SimulationSession& session, DropFault fault) {
+        session.impl_->drops.fault_ = fault;
     }
-    void Detail::NpcDiagnosticsAdapter::FailAfterRemoveOnce(SimulationSession& session) {
-        if (session.impl_->state != SessionState::Ready || !session.impl_->npcs)
-            throw Rejected("NPC test setup requires a ready session");
-        session.impl_->npcs->fail_after_remove_ = true;
+    void Detail::NpcDiagnosticsAdapter::RejectStoreOnce(SimulationSession& session, ECS::EntityId entity) {
+        session.impl_->drops.reject_store_ = entity;
+    }
+    Detail::DropMetrics Detail::NpcDiagnosticsAdapter::Metrics(const SimulationSession& session) {
+        const auto& drops = session.impl_->drops;
+        auto metrics = drops.metrics_;
+        metrics.storage_bytes = drops.piles_.capacity() * sizeof(DropRuntime::Pile) + drops.pickups_.capacity() * sizeof(Pickup);
+        return metrics;
     }
     void SimulationSession::Pause() {
         if (impl_->state == SessionState::Failed) throw Rejected("Pause: session has failed");
@@ -240,6 +265,7 @@ namespace SymoCraft::Simulation {
             if (impl_->npcs) impl_->npcs->Pause();
             impl_->pending_frame = false;
             impl_->pending_edit.reset();
+            impl_->pending_target.reset();
             impl_->state = SessionState::Paused;
         } catch (...) { impl_->state = SessionState::Failed; throw; }
     }
@@ -254,7 +280,7 @@ namespace SymoCraft::Simulation {
                                               std::span<const PointerInput> pointer) {
         SYMOCRAFT_PROFILE_ZONE("simulation.advance");
         if (impl_->state != SessionState::Ready) throw Rejected("Advance: session is not Ready");
-        if (impl_->pending_frame) throw Rejected("Advance: previous NPC frame requires commit or pause");
+        if (impl_->pending_frame) throw Rejected("Advance: previous frame requires commit or pause");
         if (impl_->frame_id == (std::numeric_limits<std::uint64_t>::max)()) throw Rejected("Frame identity exhausted");
         if (!std::isfinite(seconds) || seconds < 0) throw Rejected("Advance: seconds must be finite/nonnegative");
         const PointerInput aggregate{input.player.mouse_dx, input.player.mouse_dy, input.player.scroll_y};
@@ -267,6 +293,7 @@ namespace SymoCraft::Simulation {
         AdvanceStatistics statistics{delta};
         try {
             impl_->RequirePlayer();
+            impl_->drops.BeginFrame();
             impl_->edit_cooldown -= delta;
             for (const auto& event : pointer)
                 ApplyPointerInput(impl_->registry, impl_->player, impl_->lens, event.mouse_dx, event.mouse_dy, event.scroll_y);
@@ -283,6 +310,7 @@ namespace SymoCraft::Simulation {
                 if (impl_->npcs) impl_->npcs->BeforePhysics();
                 Detail::StepBodies(impl_->registry, impl_->world, statistics.body_commits);
                 if (impl_->npcs) impl_->npcs->AfterPhysics();
+                impl_->drops.Step(impl_->world);
                 ++statistics.physical_steps;
             }
             stage = AdvanceStage::Recovery;
@@ -314,8 +342,13 @@ namespace SymoCraft::Simulation {
             if (hit.hit) result.selection = SelectionHit{hit.cell, hit.normal, hit.distance};
             result.frame_owner = impl_->identity;
             result.frame_id = ++impl_->frame_id;
-            if (impl_->npcs && !impl_->npcs->Empty()) {
+            if ((impl_->npcs && !impl_->npcs->Empty()) || !impl_->drops.Empty() ||
+                (impl_->drops.Enabled() && interaction.edit)) {
+                result.requires_commit = true;
+                impl_->advancing = delta > 0;
                 impl_->pending_edit = interaction.edit;
+                if (impl_->drops.Enabled() && interaction.edit && interaction.edit->operation == World::EditOperation::Remove)
+                    impl_->pending_target = impl_->world.CaptureTarget(interaction.edit->position);
                 impl_->pending_frame = true;
             }
             impl_->resume_pending = false;

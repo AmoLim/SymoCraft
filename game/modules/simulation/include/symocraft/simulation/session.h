@@ -12,7 +12,7 @@
 #include <stdexcept>
 
 namespace SymoCraft::Simulation {
-    namespace Detail { struct SessionDiagnosticsAdapter; struct NpcDiagnosticsAdapter; }
+    namespace Detail { struct SessionDiagnosticsAdapter; struct NpcDiagnosticsAdapter; class DropRuntime; }
     enum class SessionState { Ready, Paused, Failed };
     enum class AdvanceStage { Input, Character, Physics, Recovery, Interaction, Result };
     struct PointerInput { double mouse_dx{}, mouse_dy{}, scroll_y{}; };
@@ -40,13 +40,33 @@ namespace SymoCraft::Simulation {
         std::uint64_t body_commits{};
         bool recovered = false;
     };
+    struct ExtraProduct {
+        World::BlockId block;
+        ItemAmount item;
+    };
+    struct DropSettings {
+        bool player_pickup = true;
+        std::vector<ExtraProduct> extras;
+    };
+    struct ItemDrop {
+        std::uint64_t id{};
+        ItemAmount item;
+        glm::vec3 position{};
+        bool grounded{}, checked{};
+    };
+    struct Pickup {
+        std::uint64_t session{}, frame{}, drop{};
+        ECS::EntityId actor;
+        ItemAmount item;
+    };
     struct AdvanceResult {
         PlayerPose pose;
         LensState lens;
         std::optional<SelectionHit> selection;
         std::optional<World::EditRequest> edit;
         AdvanceStatistics statistics;
-        // Opaque batch identity for the optional NPC submission path.
+        // Commit only the original, session-owned requests identified by this batch.
+        bool requires_commit{};
         std::uint64_t frame_owner{}, frame_id{};
     };
     class Rejected : public std::runtime_error { public: using std::runtime_error::runtime_error; };
@@ -67,7 +87,8 @@ namespace SymoCraft::Simulation {
     class SimulationSession final {
     public:
         static std::unique_ptr<SimulationSession> Create(ECS::Registry& registry,
-            const World::VoxelWorld& world, PlayerPose initial = {}, InventoryConfig inventory = {});
+            const World::VoxelWorld& world, PlayerPose initial = {}, InventoryConfig inventory = {},
+            std::optional<DropSettings> drops = {});
         ~SimulationSession();
         SimulationSession(const SimulationSession&) = delete;
         SimulationSession& operator=(const SimulationSession&) = delete;
@@ -92,10 +113,15 @@ namespace SymoCraft::Simulation {
         void CancelAction(ECS::EntityId entity, ActionId action);
         NpcSnapshot InspectNpc(ECS::EntityId entity) const;
         std::vector<NpcDisplay> NpcDisplays() const;
-        // Exactly once after an NPC-enabled Advance. Includes the original player
-        // edit first, followed by ready NPC actions in explicit scene-key order.
+        std::vector<ItemDrop> Drops() const;
+        std::vector<Pickup> LastPickups() const;
+        ActionFailure LastPlayerFailure() const noexcept;
+        // Exactly once when requires_commit is set. Player first, then ordered NPCs,
+        // then pickup of previously published drops only.
         void CommitFrame(World::VoxelWorld& world, const AdvanceResult& result);
     private:
+        friend class Detail::DropRuntime;
+        InventoryError TransferAtBoundary(InventoryVersion version, Transfer direction, std::span<const ItemAmount> batch);
         struct Impl;
         explicit SimulationSession(std::unique_ptr<Impl> implementation);
         std::unique_ptr<Impl> impl_;

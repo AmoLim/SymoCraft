@@ -14,25 +14,25 @@ namespace SymoCraft::Simulation {
     enum class ActionPhase { Idle, Moving, Harvesting, Ready, Succeeded, Failed, Cancelled };
     enum class ActionFailure {
         None, InvalidTarget, Unharvestable, Blocked, Interrupted, Cancelled,
-        CreditOverflow, CreditPreparation, WorldRejected
+        DropOverflow, DropPreparation, WorldRejected
     };
-    enum class HarvestCommitStage { WorldRemove, Credit };
+    enum class HarvestCommitStage { WorldRemove, PublishDrops };
     class HarvestCommitFailed : public std::exception {
     public:
         HarvestCommitFailed(HarvestCommitStage stage, ECS::EntityId entity, ActionId action,
-                            bool world_changed, bool resource_credited) noexcept
-            : stage_(stage), entity_(entity), action_(action), world_changed_(world_changed), resource_credited_(resource_credited) {}
+                            bool world_changed, bool drops_published) noexcept
+            : stage_(stage), entity_(entity), action_(action), world_changed_(world_changed), drops_published_(drops_published) {}
         const char* what() const noexcept override { return "Harvest commit failed; session cannot continue"; }
         HarvestCommitStage Stage() const noexcept { return stage_; }
         ECS::EntityId Entity() const noexcept { return entity_; }
         ActionId Action() const noexcept { return action_; }
         bool WorldChanged() const noexcept { return world_changed_; }
-        bool ResourceCredited() const noexcept { return resource_credited_; }
+        bool DropsPublished() const noexcept { return drops_published_; }
     private:
         HarvestCommitStage stage_;
         ECS::EntityId entity_;
         ActionId action_;
-        bool world_changed_, resource_credited_;
+        bool world_changed_, drops_published_;
     };
     struct NpcConfig {
         NpcKind kind = NpcKind::Human;

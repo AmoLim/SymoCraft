@@ -18,7 +18,7 @@ class Window;
 enum class WindowMode : std::uint8_t;
 struct StartupOptions;
 namespace World { class VoxelWorld; }
-namespace Simulation { struct PlayerView; }
+namespace Simulation { struct PlayerView; struct ItemDrop; }
 
 namespace Application::Detail {
 struct MeshUpload {
@@ -56,6 +56,7 @@ public:
     std::uint16_t LoadAtlas(const std::filesystem::path& path);
     void LoadCharacter(const std::string& model, const std::filesystem::path& path);
     void SetCharacterInstances(std::span<const CharacterInstance> instances);
+    void SetDrops(std::span<const Simulation::ItemDrop> piles);
     void SetDemoOverlay(const DemoOverlayData& overlay);
     void ClearDemoOverlay();
     void SetInventoryMesh(const CharacterMeshData& mesh);

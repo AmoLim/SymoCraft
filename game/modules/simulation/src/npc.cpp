@@ -3,6 +3,7 @@
 #include <symocraft/simulation/component.h>
 #include <symocraft/simulation/player_math.h>
 #include "npc_runtime.h"
+#include "item_drops.h"
 #include "physics_adapter.h"
 #include <algorithm>
 #include <array>
@@ -33,8 +34,8 @@ namespace SymoCraft::Simulation {
         case ActionFailure::Blocked: return "Blocked";
         case ActionFailure::Interrupted: return "Interrupted";
         case ActionFailure::Cancelled: return "Cancelled";
-        case ActionFailure::CreditOverflow: return "CreditOverflow";
-        case ActionFailure::CreditPreparation: return "CreditPreparation";
+        case ActionFailure::DropOverflow: return "DropOverflow";
+        case ActionFailure::DropPreparation: return "DropPreparation";
         case ActionFailure::WorldRejected: return "WorldRejected";
         }
         return "Unknown";
@@ -154,7 +155,7 @@ namespace SymoCraft::Simulation::Detail {
             npc.action = action;
             return next_action_++;
         }
-        World::HarvestRule rule = *definition->harvest;
+        const auto& rule = *definition->harvest;
         action.duration_seconds = rule.base_seconds / npc.config.efficiency;
         if (!std::isfinite(action.duration_seconds) || action.duration_seconds <= 0)
             throw Rejected("StartHarvest: effective duration must be finite and positive");
@@ -173,7 +174,6 @@ namespace SymoCraft::Simulation::Detail {
         Stop(entity, npc, ActionFailure::Cancelled);
         npc.action = action;
         npc.target = *token;
-        npc.rule = std::move(rule);
         if (work == candidates.end()) {
             npc.action.phase = ActionPhase::Failed;
             npc.action.failure = ActionFailure::Blocked;
@@ -197,10 +197,17 @@ namespace SymoCraft::Simulation::Detail {
         if (action != npc.action.id) throw Rejected("CancelAction: action identity is stale");
         if (Active(npc.action.phase)) Stop(entity, npc, ActionFailure::Cancelled);
     }
+    std::vector<ResourceCount> NpcRuntime::Resources(ECS::EntityId entity) const {
+        const auto& stock = registry_.GetComponent<InventoryStock>(entity);
+        std::vector<ResourceCount> result;
+        result.reserve(stock.totals.size());
+        for (const auto& item : stock.totals) result.push_back({item.id, item.quantity});
+        return result;
+    }
     NpcSnapshot NpcRuntime::Inspect(ECS::EntityId entity) const {
         const auto& npc = Require(entity);
         const auto& transform = std::as_const(registry_).GetComponent<Transform>(entity);
-        return {entity, npc.config.kind, transform.position, transform.yaw, npc.action, npc.resources};
+        return {entity, npc.config.kind, transform.position, transform.yaw, npc.action, Resources(entity)};
     }
     std::vector<NpcDisplay> NpcRuntime::Displays() const {
         std::vector<NpcDisplay> result;
@@ -209,7 +216,7 @@ namespace SymoCraft::Simulation::Detail {
             const auto& npc = Require(entity);
             const auto& transform = std::as_const(registry_).GetComponent<Transform>(entity);
             result.push_back({entity, npc.config.kind, transform.position, transform.yaw,
-                0, 0, npc.horizontal_distance, npc.action, npc.resources});
+                0, 0, npc.horizontal_distance, npc.action, Resources(entity)});
         }
         return result;
     }
@@ -280,41 +287,14 @@ namespace SymoCraft::Simulation::Detail {
             body.velocity.x = body.velocity.z = 0;
         }
     }
-    void NpcRuntime::Commit(World::VoxelWorld& world) {
+    void NpcRuntime::Commit(World::VoxelWorld& world, DropRuntime& drops) {
         for (const auto entity : entities_) {
             auto& npc = Require(entity);
             if (npc.action.phase != ActionPhase::Ready) continue;
             if (!world.IsHarvestTargetValid(npc.target)) { Stop(entity, npc, ActionFailure::InvalidTarget); continue; }
             if (!ValidWorkPosition(entity, npc)) { Stop(entity, npc, ActionFailure::Interrupted); continue; }
-            std::vector<ResourceCount> candidate;
-            try {
-                candidate = npc.resources;
-                const auto entry = std::lower_bound(candidate.begin(), candidate.end(), npc.rule.resource_id,
-                    [](const auto& count, const auto& key) { return count.resource_id < key; });
-                if (entry != candidate.end() && entry->resource_id == npc.rule.resource_id) {
-                    if (entry->quantity > (std::numeric_limits<std::uint64_t>::max)() - npc.rule.quantity) {
-                        Stop(entity, npc, ActionFailure::CreditOverflow);
-                        continue;
-                    }
-                    entry->quantity += npc.rule.quantity;
-                } else candidate.insert(entry, {npc.rule.resource_id, npc.rule.quantity});
-            } catch (const std::bad_alloc&) {
-                Stop(entity, npc, ActionFailure::CreditPreparation);
-                continue;
-            }
-            World::EditResult edited{};
-            try { edited = world.TryHarvestRemove(npc.target); }
-            catch (...) {
-                std::throw_with_nested(HarvestCommitFailed(HarvestCommitStage::WorldRemove, entity, npc.action.id, false, false));
-            }
-            if (edited.status != World::EditStatus::Changed) { Stop(entity, npc, ActionFailure::WorldRejected); continue; }
-            if (fail_after_remove_) {
-                fail_after_remove_ = false;
-                throw HarvestCommitFailed(HarvestCommitStage::Credit, entity, npc.action.id, true, false);
-            }
-            // All allocations, lookups and validation precede the World commit. These
-            // final publications are noexcept and no callback observes the intermediate state.
-            npc.resources.swap(candidate);
+            const auto failure = drops.Remove(world, npc.target, entity, npc.action.id);
+            if (failure != ActionFailure::None) { Stop(entity, npc, failure); continue; }
             npc.action.phase = ActionPhase::Succeeded;
             npc.action.failure = ActionFailure::None;
         }

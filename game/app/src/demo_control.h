@@ -28,16 +28,26 @@ namespace SymoCraft::Application::Detail {
             else if (state_ == DemoState::Playing) state_ = DemoState::Paused;
         }
         void Complete() noexcept { if (Playing()) state_ = DemoState::Completed; }
+        // Only effective gameplay time after the last brain reaches Idle counts.
+        bool FinishWhenSettled(bool idle, bool checked, float seconds) noexcept {
+            if (!Playing() || !idle) return false;
+            wait_seconds_ += seconds;
+            if (!checked && wait_seconds_ < 3.0) return false;
+            Complete();
+            return true;
+        }
         void Restart(bool change_scene = false) {
             if (round_ == (std::numeric_limits<std::uint64_t>::max)())
                 throw std::overflow_error("Demo round identity exhausted");
             ++round_;
+            wait_seconds_ = 0;
             if (change_scene) contest_ = !contest_;
             state_ = DemoState::Ready;
         }
     private:
         DemoState state_ = DemoState::Ready;
         bool contest_ = false;
+        double wait_seconds_{};
         std::uint64_t round_ = 1;
     };
 }
