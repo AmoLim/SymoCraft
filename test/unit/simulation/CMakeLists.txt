@@ -22,6 +22,9 @@ add_test(NAME physics.core COMMAND physics_core_tests)
 symocraft_test_executable(physics_core_consumer physics_core_consumer.cpp symocraft_physics)
 add_test(NAME physics.independent_consumer COMMAND physics_core_consumer)
 set_tests_properties(physics.core physics.independent_consumer PROPERTIES TIMEOUT 45)
+symocraft_test_executable(inventory_tests inventory_tests.cpp symocraft_simulation)
+add_test(NAME simulation.inventory COMMAND inventory_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
+set_tests_properties(simulation.inventory PROPERTIES TIMEOUT 60)
 symocraft_test_executable(session_tests session_tests.cpp symocraft_simulation)
 target_include_directories(session_tests PRIVATE
     "${SYMOCRAFT_REPOSITORY_ROOT}/game/modules/simulation/src/diagnostics"

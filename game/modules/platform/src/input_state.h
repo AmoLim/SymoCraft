@@ -9,7 +9,9 @@ namespace SymoCraft::Platform::Detail {
     inline constexpr std::array<SDL_Scancode, static_cast<std::size_t>(Key::Count)> ControlScancodes{
         SDL_SCANCODE_ESCAPE, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_CAPSLOCK, SDL_SCANCODE_LCTRL,
         SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_A, SDL_SCANCODE_SPACE,
-        SDL_SCANCODE_E, SDL_SCANCODE_Q};
+        SDL_SCANCODE_E, SDL_SCANCODE_Q, SDL_SCANCODE_I, SDL_SCANCODE_R,
+        SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5,
+        SDL_SCANCODE_6, SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9};
 
     inline std::optional<Key> ProjectKey(SDL_Scancode scancode) {
         for (std::size_t index = 0; index < ControlScancodes.size(); ++index)
@@ -32,7 +34,7 @@ namespace SymoCraft::Platform::Detail {
             pending_pointer_events_.reserve(64);
         }
 
-        void Handle(const SDL_Event& event) {
+        void Handle(const SDL_Event& event, double sx = 1, double sy = 1, bool absolute = false) {
             if (event.type == SDL_EVENT_QUIT) { close_ = true; return; }
             if (!BelongsToWindow(event)) return;
             switch (event.type) {
@@ -47,10 +49,9 @@ namespace SymoCraft::Platform::Detail {
             }
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused_ = true; first_motion_ = true; break;
             case SDL_EVENT_WINDOW_MINIMIZED: {
-                const bool focus_loss = pending_focus_loss_;
                 minimized_ = true;
                 ResetInput();
-                pending_focus_loss_ = focus_loss;
+                pending_focus_loss_ = true; // A same-poll restore also invalidates a gesture.
                 break;
             }
             case SDL_EVENT_WINDOW_RESTORED: minimized_ = false; first_motion_ = true; break;
@@ -58,15 +59,18 @@ namespace SymoCraft::Platform::Detail {
             case SDL_EVENT_KEY_UP: HandleKey(event.key); break;
             case SDL_EVENT_MOUSE_MOTION:
                 if (focused_ && !minimized_) {
-                    if (!first_motion_)
-                        pending_pointer_events_.push_back({event.motion.xrel, -event.motion.yrel, 0});
+                    if (absolute || !first_motion_)
+                        pending_pointer_events_.push_back({first_motion_ ? 0. : event.motion.xrel,
+                            first_motion_ ? 0. : -event.motion.yrel, 0, InputKind::Motion,
+                            event.motion.x * sx, event.motion.y * sy});
                     first_motion_ = false;
                 }
                 break;
             case SDL_EVENT_MOUSE_WHEEL:
                 if (focused_ && !minimized_) {
                     const double direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0 : 1.0;
-                    pending_pointer_events_.push_back({0, 0, direction * event.wheel.y});
+                    pending_pointer_events_.push_back({0, 0, direction * event.wheel.y, InputKind::Wheel,
+                        event.wheel.mouse_x * sx, event.wheel.mouse_y * sy});
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -75,6 +79,9 @@ namespace SymoCraft::Platform::Detail {
                     const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     if (event.button.button == SDL_BUTTON_LEFT) left_button_ = down;
                     else if (event.button.button == SDL_BUTTON_RIGHT) right_button_ = down;
+                    else break;
+                    pending_pointer_events_.push_back({0, 0, 0, down ? InputKind::Press : InputKind::Release,
+                        event.button.x * sx, event.button.y * sy, event.button.button == SDL_BUTTON_RIGHT});
                 }
                 break;
             default: break;
@@ -112,7 +119,7 @@ namespace SymoCraft::Platform::Detail {
 
         void SynchronizeWindowState(SDL_WindowID window_id, bool focused, bool minimized) {
             if (window_id != window_id_ || (focused == focused_ && minimized == minimized_)) return;
-            const bool focus_loss = pending_focus_loss_ || (focused_ && !focused);
+            const bool focus_loss = pending_focus_loss_ || (focused_ && !focused) || minimized;
             const auto queued = pressed_;
             focused_ = focused;
             minimized_ = minimized;
@@ -174,7 +181,11 @@ namespace SymoCraft::Platform::Detail {
             const auto index = static_cast<std::size_t>(*key);
             if (event.type == SDL_EVENT_KEY_UP) down_[index] = false;
             else if (!event.repeat && !minimized_) {
-                if (!down_[index]) pressed_[index] = true;
+                if (!down_[index]) {
+                    pressed_[index] = true;
+                    if (focused_ && (*key == Key::Escape || *key >= Key::I))
+                        pending_pointer_events_.push_back({0, 0, 0, InputKind::KeyPress, 0, 0, false, *key});
+                }
                 down_[index] = true;
             }
         }

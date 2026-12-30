@@ -17,7 +17,8 @@ if(NOT SYMOCRAFT_BUILD_GAME)
     return()
 endif()
 
-add_library(symocraft_application STATIC src/application.cpp src/game_renderer.cpp src/game_entry.cpp src/renderer_setup.cpp)
+add_library(symocraft_application STATIC src/application.cpp src/inventory_ui.cpp src/inventory_overlay.cpp
+    src/game_renderer.cpp src/game_entry.cpp src/renderer_setup.cpp)
 add_library(symocraft_app_runtime ALIAS symocraft_application)
 target_compile_features(symocraft_application PRIVATE cxx_std_20)
 target_compile_options(symocraft_application PRIVATE /W4 /utf-8)

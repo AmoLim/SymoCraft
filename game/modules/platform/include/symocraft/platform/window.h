@@ -23,10 +23,17 @@ namespace SymoCraft {
     enum class CursorMode : std::uint8_t { Hidden, Lock, Normal };
     enum class WindowMode : std::uint8_t { OpenGL, Native, Vulkan };
     enum class Key : std::size_t {
-        Escape, LeftShift, CapsLock, LeftControl, W, S, D, A, Space, E, Q, Count
+        Escape, LeftShift, CapsLock, LeftControl, W, S, D, A, Space, E, Q,
+        I, R, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Count
     };
+    enum class InputKind { Motion, Wheel, Press, Release, KeyPress };
+    // A single stream preserves ordering between pointer and keyboard gestures.
     struct PointerEvent {
         double mouse_dx{}, mouse_dy{}, scroll_y{};
+        InputKind kind = InputKind::Motion;
+        double x{}, y{}; // Absolute drawable pixels, positive right/down.
+        bool right{};
+        Key key = Key::Count;
     };
     struct InputFrame {
         std::array<bool, static_cast<std::size_t>(Key::Count)> held{}, pressed{};

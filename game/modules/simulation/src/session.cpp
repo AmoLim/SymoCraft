@@ -8,6 +8,7 @@
 #include <symocraft/simulation/player_math.h>
 #include "physics_adapter.h"
 #include "npc_runtime.h"
+#include "inventory_internal.h"
 #include "diagnostics/session_diagnostics.h"
 #include "diagnostics/npc_diagnostics.h"
 #include <algorithm>
@@ -46,6 +47,23 @@ namespace SymoCraft::Simulation {
         ECS::Registry& registry;
         const World::VoxelWorld& world;
         ECS::EntityId player;
+        InventoryConfig inventory;
+        const InventoryStock& Stock(ECS::EntityId actor) const {
+            if (state == SessionState::Failed || !registry.IsEntityValid(actor) ||
+                (actor != player && (!npcs || !registry.HasComponent<Detail::NpcComponent>(actor))) ||
+                !registry.HasComponent<InventoryStock>(actor))
+                throw Rejected("Inventory: failed session or invalid actor");
+            return registry.GetComponent<InventoryStock>(actor);
+        }
+        void Editable() const {
+            if (state != SessionState::Ready || pending_frame)
+                throw Rejected("Inventory: session is not at an editable boundary");
+        }
+        void Publish(InventorySnapshot&& draft) {
+            auto& stock = registry.GetComponent<InventoryStock>(draft.actor);
+            if (draft.player) registry.GetComponent<PlayerInventory>(draft.actor) = std::move(*draft.player);
+            stock = std::move(draft.stock);
+        }
         PlayerMath::FixedStepBudget budget;
         PlayerInputState controls;
         LensState lens;
@@ -79,7 +97,7 @@ namespace SymoCraft::Simulation {
     SimulationSession::SimulationSession(std::unique_ptr<Impl> implementation) : impl_(std::move(implementation)) {}
     SimulationSession::~SimulationSession() = default;
     std::unique_ptr<SimulationSession> SimulationSession::Create(ECS::Registry& registry,
-        const World::VoxelWorld& world, PlayerPose initial) {
+        const World::VoxelWorld& world, PlayerPose initial, InventoryConfig inventory) {
         if (!PlayerMath::IsFinite(initial.position) || !std::isfinite(initial.yaw) ||
             !std::isfinite(initial.pitch) || std::abs(initial.pitch) > 89.0f)
             throw Rejected("CreateSession: initial pose is invalid");
@@ -89,17 +107,69 @@ namespace SymoCraft::Simulation {
             !registry.IsComponentRegistered<Character::CharacterComponent>() ||
             !registry.IsComponentRegistered<Character::PlayerComponent>())
             throw Rejected("CreateSession: caller must register all player components");
+        Detail::ValidateInventory(inventory);
+        auto initial_items = Detail::InitialInventory(inventory, true, inventory.initial_player);
+        registry.RegisterComponent<InventoryStock>("InventoryStock");
+        registry.RegisterComponent<PlayerInventory>("PlayerInventory");
         const auto player = CreatePlayer(registry, initial.position, initial.yaw, initial.pitch);
+        registry.Emplace<InventoryStock>(player, std::move(initial_items.stock));
+        registry.Emplace<PlayerInventory>(player, std::move(*initial_items.player));
         auto implementation = std::make_unique<Impl>(registry, world, player);
+        implementation->inventory = std::move(inventory);
         TransformSystem::Update(registry);
         static_cast<void>(ReadPose(registry, player));
         return std::unique_ptr<SimulationSession>(new SimulationSession(std::move(implementation)));
     }
     SessionState SimulationSession::State() const noexcept { return impl_->state; }
-    ECS::EntityId SimulationSession::AddNpc(const NpcConfig& config) {
+    ECS::EntityId SimulationSession::PlayerEntity() const noexcept { return impl_->player; }
+    const InventoryConfig& SimulationSession::InventoryRules() const noexcept { return impl_->inventory; }
+    InventoryVersion SimulationSession::VersionOf(ECS::EntityId actor) const {
+        return {actor, impl_->Stock(actor).revision};
+    }
+    InventorySnapshot SimulationSession::InspectInventory(ECS::EntityId actor) const {
+        InventorySnapshot snapshot{actor, impl_->Stock(actor), {}};
+        if (actor == impl_->player) snapshot.player = impl_->registry.GetComponent<PlayerInventory>(actor);
+        return snapshot;
+    }
+    std::uint64_t SimulationSession::ItemCount(ECS::EntityId actor, std::string_view id) const {
+        if (!impl_->inventory.Find(id)) throw Rejected("ItemCount: unknown item");
+        return impl_->Stock(actor).Count(id);
+    }
+    std::uint64_t SimulationSession::ItemCapacity(ECS::EntityId actor, std::string_view id) const {
+        const auto* item = impl_->inventory.Find(id);
+        if (!item) throw Rejected("ItemCapacity: unknown item");
+        const auto& stock = impl_->Stock(actor);
+        const auto* layout = actor == impl_->player ? &impl_->registry.GetComponent<PlayerInventory>(actor) : nullptr;
+        return Detail::Capacity(impl_->inventory, stock, layout, *item);
+    }
+    InventoryError SimulationSession::PreviewInventory(InventoryVersion version, const InventoryEdit& edit) const {
+        impl_->Editable();
+        if (version != VersionOf(version.actor)) return InventoryError::Stale;
+        auto draft = InspectInventory(version.actor);
+        return Detail::ApplyEdit(impl_->inventory, draft, edit);
+    }
+    InventoryError SimulationSession::EditInventory(InventoryVersion version, const InventoryEdit& edit) {
+        impl_->Editable();
+        if (version != VersionOf(version.actor)) return InventoryError::Stale;
+        auto draft = InspectInventory(version.actor);
+        const auto error = Detail::ApplyEdit(impl_->inventory, draft, edit);
+        if (error == InventoryError::None) impl_->Publish(std::move(draft));
+        return error;
+    }
+    InventoryError SimulationSession::TransferInventory(InventoryVersion version, Transfer direction,
+                                                       std::span<const ItemAmount> batch) {
+        impl_->Editable();
+        if (version != VersionOf(version.actor)) return InventoryError::Stale;
+        auto draft = InspectInventory(version.actor);
+        auto error = Detail::TransferItems(impl_->inventory, draft, direction, batch);
+        if (error == InventoryError::None) impl_->Publish(std::move(draft));
+        return error;
+    }
+    ECS::EntityId SimulationSession::AddNpc(const NpcConfig& config, std::span<const ItemAmount> initial) {
         if (impl_->state != SessionState::Ready || impl_->pending_frame) throw Rejected("AddNpc: session is not at an editable boundary");
         if (!impl_->npcs) impl_->npcs = std::make_unique<Detail::NpcRuntime>(impl_->registry, impl_->world);
-        return impl_->npcs->Add(config);
+        auto inventory = Detail::InitialInventory(impl_->inventory, false, initial);
+        return impl_->npcs->Add(config, std::move(inventory.stock));
     }
     void SimulationSession::RemoveNpc(ECS::EntityId entity) {
         if (impl_->state == SessionState::Failed || !impl_->npcs) throw Rejected("RemoveNpc: no active NPC runtime");

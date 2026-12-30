@@ -90,6 +90,7 @@ struct GameRenderer::Impl {
     std::vector<Rendering::CharacterDraw> characters;
     CharacterPoses poses;
     std::optional<DemoOverlayData> overlay;
+    Rendering::CharacterMeshHandle inventory;
     std::map<char, Rendering::CharacterMeshHandle> glyphs;
     std::array<Rendering::CharacterMeshHandle,3> rectangles;
     Rendering::Extent2D extent;
@@ -292,6 +293,13 @@ void GameRenderer::SetDemoOverlay(const DemoOverlayData& overlay) {
     for (const auto& row : overlay.rows) ensure(row.label);
     state.overlay = overlay;
 }
+void GameRenderer::SetInventoryMesh(const CharacterMeshData& mesh) {
+    auto& state = *impl_;
+    StopOnFailure guard{state.operations_allowed};
+    const auto previous = state.inventory;
+    state.inventory = state.modern->CreateCharacterMesh(mesh);
+    if (!previous.IsNull()) state.modern->DestroyCharacterMesh(previous);
+}
 void GameRenderer::ClearDemoOverlay() { impl_->overlay.reset(); }
 void GameRenderer::ReleaseWorld(std::uint64_t identity) {
     if (Modern()) {
@@ -383,6 +391,14 @@ GameFrame GameRenderer::Render(std::uint64_t frame_id, const Simulation::PlayerV
                 y+=row.progress ? 18 : 6;
             }
         }
+        if (!state.inventory.IsNull() && !state.extent.IsSuspended()) {
+            glm::mat4 pixels(1);
+            pixels[0][0] = 2.f / state.extent.width;
+            pixels[1][1] = -2.f / state.extent.height;
+            pixels[3][0] = -1;
+            pixels[3][1] = 1;
+            characters.push_back({state.inventory, pixels, true});
+        }
         frame.characters = characters;
         if (selection) frame.selection = Rendering::SelectionBox{glm::floor(*selection), glm::floor(*selection) + glm::vec3(1.0f)};
         frame.request_screenshot = screenshot;
@@ -442,6 +458,7 @@ ShutdownReport GameRenderer::Shutdown() {
                 for (const auto& [model, resource] : state.character_models)
                     for (const auto& part : resource.parts) state.modern->DestroyCharacterMesh(part.mesh);
                 state.character_models.clear();
+                if (!state.inventory.IsNull()) state.modern->DestroyCharacterMesh(state.inventory);
                 for (const auto& [glyph,handle] : state.glyphs) state.modern->DestroyCharacterMesh(handle);
                 state.glyphs.clear();
                 for (auto& handle : state.rectangles) {

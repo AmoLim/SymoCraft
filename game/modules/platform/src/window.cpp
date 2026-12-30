@@ -121,7 +121,14 @@ namespace SymoCraft {
                 (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||
                  event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED))
                 Require(SDL_GetWindowSizeInPixels(native, &window.width_, &window.height_), "SDL_GetWindowSizeInPixels(event)");
-            try { input->Handle(event); }
+            try {
+                if (event.type >= SDL_EVENT_MOUSE_MOTION && event.type <= SDL_EVENT_MOUSE_WHEEL) {
+                    int w{}, h{};
+                    Require(SDL_GetWindowSize(native, &w, &h), "SDL_GetWindowSize(input)");
+                    input->Handle(event, w > 0 ? double(window.width_) / w : 1.,
+                        h > 0 ? double(window.height_) / h : 1., !SDL_GetWindowRelativeMouseMode(native));
+                } else input->Handle(event);
+            }
             catch (...) { LatchInputError(); }
             CheckInputError();
         }

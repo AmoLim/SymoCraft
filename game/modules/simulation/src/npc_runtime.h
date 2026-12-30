@@ -2,6 +2,7 @@
 
 #include <symocraft/ecs/registry.h>
 #include <symocraft/simulation/npc.h>
+#include <symocraft/simulation/inventory.h>
 #include <optional>
 
 namespace SymoCraft::Simulation::Detail {
@@ -21,7 +22,7 @@ namespace SymoCraft::Simulation::Detail {
     class NpcRuntime final {
     public:
         NpcRuntime(ECS::Registry& registry, const World::VoxelWorld& world);
-        ECS::EntityId Add(const NpcConfig& config);
+        ECS::EntityId Add(const NpcConfig& config, InventoryStock inventory);
         void Remove(ECS::EntityId entity);
         ActionId Start(ECS::EntityId entity, World::BlockCoord target);
         void Cancel(ECS::EntityId entity, ActionId action);

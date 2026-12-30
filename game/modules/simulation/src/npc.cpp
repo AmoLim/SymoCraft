@@ -79,7 +79,7 @@ namespace SymoCraft::Simulation::Detail {
             throw Rejected("NPC identity is not active in this session");
         return std::as_const(registry_).GetComponent<NpcComponent>(entity);
     }
-    ECS::EntityId NpcRuntime::Add(const NpcConfig& config) {
+    ECS::EntityId NpcRuntime::Add(const NpcConfig& config, InventoryStock inventory) {
         CheckConfig(config);
         for (const auto entity : entities_)
             if (Require(entity).config.order_key == config.order_key) throw Rejected("AddNpc: duplicate order key");
@@ -99,6 +99,7 @@ namespace SymoCraft::Simulation::Detail {
             registry_.Emplace<Physics::RigidBody>(entity);
             registry_.Emplace<Character::CharacterComponent>(entity);
             registry_.Emplace<PhysicsStepOrder>(entity, config.order_key);
+            registry_.Emplace<InventoryStock>(entity, std::move(inventory));
             registry_.Emplace<NpcComponent>(entity, std::move(candidate));
             auto& transform = registry_.GetComponent<Transform>(entity);
             transform = {};

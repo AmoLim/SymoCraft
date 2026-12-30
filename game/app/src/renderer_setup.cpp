@@ -41,6 +41,7 @@ bool CheckRendererAssets(const StartupOptions& options, std::ostream& errors) {
         for (const auto* file : {"configs/blockFormats.yaml", "textures/texture_atlas.png"})
             if (!CheckFile(Assets::Resolve(file), backend, errors)) valid = false;
         if (options.world_summary) return valid;
+        if (!CheckFile(Assets::Resolve("configs/inventory.yaml"), backend, errors)) valid = false;
 
         const auto directory = ShaderDirectory(options);
         std::set<std::filesystem::path> shaders;
