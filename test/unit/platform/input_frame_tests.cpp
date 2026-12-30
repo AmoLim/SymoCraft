@@ -38,6 +38,31 @@ namespace {
         try { state.Exchange(next); } catch (const std::logic_error&) { rejected = true; }
         Require(rejected, "Non-cleared destination was accepted");
     }
+    void InventoryOrder() {
+        InputState state(7, true);
+        state.Handle(KeyEvent(SDL_SCANCODE_2, true));
+        state.Handle(KeyEvent(SDL_SCANCODE_2, true, true));
+        SDL_Event e{}; e.type = SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID = 7; e.wheel.y = .5f;
+        state.Handle(e); state.Handle(e);
+        state.Handle(KeyEvent(SDL_SCANCODE_1, true));
+        state.Handle(KeyEvent(SDL_SCANCODE_1, false));
+        e = {}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT;
+        e.button.windowID = 6; state.Handle(e);
+        e.button.windowID = 7; e.button.x = 4; state.Handle(e, 2, 3);
+        auto motion = Motion(1, 2); motion.motion.x = 7; state.Handle(motion, 2, 3, true);
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP; e.button.y = 10; state.Handle(e, 2, 3);
+        e.button.button = SDL_BUTTON_RIGHT; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; state.Handle(e);
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP; state.Handle(e);
+        state.PublishEvents();
+        InputFrame frame; state.Exchange(frame);
+        const auto& events = frame.pointer_events;
+        Require(events.size() == 9 && events[0].key == Key::Digit2 && events[1].scroll_y == .5 &&
+            events[2].scroll_y == .5 && events[3].key == Key::Digit1 && events[4].x == 8 && events[5].x == 14 &&
+            events[6].kind == InputKind::Release && events[6].y == 30 && events[7].right && events[8].right &&
+            !frame.left_button && !frame.right_button, "Inventory order, pixel conversion or held state changed");
+        state.PublishEvents(); frame.Clear(); state.Exchange(frame);
+        Require(frame.pointer_events.empty(), "Gesture replayed");
+    }
     void PendingAndFocus() {
         InputState state(7, true);
         state.Handle(Motion(1, 1)); // First movement establishes the baseline.
@@ -74,6 +99,6 @@ namespace {
     }
 }
 int main() {
-    try { KeysAndHandoff(); PendingAndFocus(); std::cout << "Owned input facts, pending events and focus handoff passed\n"; return 0; }
+    try { KeysAndHandoff(); PendingAndFocus(); InventoryOrder(); std::cout << "Owned input facts, pending events and focus handoff passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
