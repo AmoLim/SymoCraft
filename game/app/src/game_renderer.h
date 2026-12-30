@@ -58,6 +58,7 @@ public:
     void SetCharacterInstances(std::span<const CharacterInstance> instances);
     void SetDemoOverlay(const DemoOverlayData& overlay);
     void ClearDemoOverlay();
+    void SetInventoryMesh(const CharacterMeshData& mesh);
     MeshUpload Synchronize(const World::VoxelWorld& world);
     void ReleaseWorld(std::uint64_t identity);
     void Resize();

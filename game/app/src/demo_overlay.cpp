@@ -12,7 +12,8 @@ void Rectangle(CharacterMeshData& mesh, float x, float y, float w, float h, glm:
     // Both faces permit the same screen-space glyph input on both viewport conventions.
     for (int i : {0,1,2,0,2,3,2,1,0,3,2,0}) mesh.vertices.push_back({p[i],normal,color});
 }
-std::array<unsigned char,7> Pattern(char value) {
+}
+std::array<unsigned char,7> BitmapPattern(char value) {
     switch (static_cast<char>(std::toupper(static_cast<unsigned char>(value)))) {
     case 'A': return {14,17,17,31,17,17,17}; case 'B': return {30,17,17,30,17,17,30};
     case 'C': return {14,17,16,16,16,17,14}; case 'D': return {30,17,17,17,17,17,30};
@@ -43,10 +44,9 @@ std::array<unsigned char,7> Pattern(char value) {
     default: return {14,17,1,2,4,0,4};
     }
 }
-}
 CharacterMeshData DemoGlyph(char character) {
     CharacterMeshData mesh;
-    const auto pattern = Pattern(character);
+    const auto pattern = BitmapPattern(character);
     for (int y=0;y<7;++y) for (int x=0;x<5;++x)
         if (pattern[y] & (1u << (4-x))) Rectangle(mesh, static_cast<float>(x), static_cast<float>(y), 1, 1, {1,1,1});
     return mesh;

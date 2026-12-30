@@ -37,6 +37,19 @@ target_include_directories(app_scenario_tests PRIVATE "${SYMOCRAFT_REPOSITORY_RO
 add_test(NAME app.scenario_and_reports COMMAND app_scenario_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
 set_tests_properties(app.scenario_and_reports PROPERTIES TIMEOUT 45)
 if(TARGET symocraft_application)
+    symocraft_test_executable(inventory_ui_tests inventory_ui_tests.cpp symocraft_application
+        symocraft_simulation symocraft_platform)
+    target_include_directories(inventory_ui_tests PRIVATE "${SYMOCRAFT_REPOSITORY_ROOT}/game/app/src")
+    add_test(NAME app.inventory_ui COMMAND inventory_ui_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
+    set_tests_properties(app.inventory_ui PROPERTIES TIMEOUT 30)
+
+    # Explicit native-window replay, separate from the unattended input tests.
+    symocraft_test_executable(inventory_probe inventory_probe.cpp symocraft_application symocraft_startup
+        symocraft_platform symocraft_simulation symocraft_assets symocraft_renderer_api symocraft_telemetry SDL3::SDL3-static)
+    target_compile_definitions(inventory_probe PRIVATE SDL_MAIN_HANDLED)
+    target_include_directories(inventory_probe PRIVATE "${SYMOCRAFT_REPOSITORY_ROOT}/game/app/src")
+    set_target_properties(inventory_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_dependencies(inventory_probe SymoCraft)
     symocraft_test_executable(npc_demo_probe npc_demo_probe.cpp
         symocraft_application symocraft_startup symocraft_simulation symocraft_telemetry SDL3::SDL3-static)
     target_compile_definitions(npc_demo_probe PRIVATE SDL_MAIN_HANDLED)

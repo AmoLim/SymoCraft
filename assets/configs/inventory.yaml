@@ -1,0 +1,24 @@
+# Dimensions are in cells. Worn packs add rows, worn belts add hotbar slots.
+columns: 8
+rows: 4
+hotbar_slots: 3
+npc_cells: 32
+items:
+  - {id: seed, category: crops, width: 1, height: 1, limit: 16, rotate: false}
+  - {id: fruit, category: food, width: 1, height: 1, limit: 12, rotate: false}
+  - {id: stick, category: wood, width: 2, height: 1, limit: 16, rotate: true}
+  - {id: plank, category: wood, width: 2, height: 1, limit: 8, rotate: true}
+  - {id: chest, category: blocks, width: 2, height: 2, limit: 1, rotate: false}
+  - {id: furnace, category: blocks, width: 2, height: 2, limit: 1, rotate: false}
+  - {id: pack, category: gear, width: 2, height: 2, limit: 1, rotate: false, slot: back, extra_rows: 2}
+  - {id: belt, category: gear, width: 2, height: 1, limit: 1, rotate: true, slot: waist, extra_slots: 2}
+initial:
+  - {id: pack, count: 1}
+  - {id: chest, count: 1}
+  - {id: furnace, count: 1}
+  - {id: belt, count: 1}
+  - {id: seed, count: 20}
+  - {id: fruit, count: 5}
+  - {id: stick, count: 9}
+  - {id: plank, count: 7}
+hotbar: [seed, fruit, plank]

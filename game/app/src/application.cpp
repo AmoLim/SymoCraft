@@ -6,6 +6,7 @@
 #include "eye_skylight.h"
 #include "demo_control.h"
 #include "demo_overlay.h"
+#include "inventory_ui.h"
 #include "startup_options.h"
 #include <symocraft/assets/asset_paths.h>
 #include <symocraft/assets/image.h>
@@ -37,6 +38,8 @@ namespace SymoCraft::Application {
         thread_local void* assembly_context = nullptr;
         thread_local Detail::ShutdownProbe shutdown_probe = nullptr;
         thread_local void* shutdown_context = nullptr;
+        thread_local Detail::InventoryProbe inventory_probe = nullptr;
+        thread_local void* inventory_context = nullptr;
         thread_local Detail::DemoProbe demo_probe = nullptr;
         thread_local void* demo_context = nullptr;
         void Assembled(Detail::AssemblyStage stage) { if (assembly_probe) assembly_probe(assembly_context, stage); }
@@ -201,9 +204,14 @@ namespace SymoCraft::Application {
         std::vector<std::unique_ptr<Simulation::NpcBrain>> brains;
         std::optional<Simulation::AdvanceResult> last_result;
         Simulation::PlayerPose observer;
+        Detail::InventoryUi inventory;
         ECS::EntityId player = ECS::null_entity;
     };
 
+    void Detail::SetInventoryProbe(InventoryProbe probe, void* context) noexcept {
+        inventory_probe = probe;
+        inventory_context = context;
+    }
     void Detail::SetDemoProbe(DemoProbe probe, void* context) noexcept { demo_probe = probe; demo_context = context; }
 
     struct Application::Impl {
@@ -236,6 +244,7 @@ namespace SymoCraft::Application {
             options.sky_preset = option_strings[4];
         }
         bool DemoMode() const noexcept { return options.npc_scene == "demo"; }
+        bool UsesInventory() const { return renderer->Modern() && !scenario && !DemoMode(); }
         void AssembleRun(PreparedWorld& prepared) {
             run->world = std::move(prepared.instance);
             Assembled(Detail::AssemblyStage::World);
@@ -244,7 +253,8 @@ namespace SymoCraft::Application {
             RegisterComponents(*run->registry);
             Assembled(Detail::AssemblyStage::Registry);
             run->session = Simulation::SimulationSession::Create(*run->registry, *run->world,
-                {prepared.pose.position, prepared.pose.yaw, prepared.pose.pitch});
+                {prepared.pose.position, prepared.pose.yaw, prepared.pose.pitch},
+                UsesInventory() ? Detail::ReadInventoryConfig() : Simulation::InventoryConfig{});
             Assembled(Detail::AssemblyStage::Session);
             if (npc_config.IsDefined()) {
                 const auto& npcs = npc_config["npcs"];
@@ -397,6 +407,8 @@ namespace SymoCraft::Application {
         double previous_frame_time = Window::Time();
         double animation_time_seconds = 0.0;
         AppRendering::EyeSkylight eye_skylight;
+        const bool use_inventory = state.UsesInventory();
+        bool inventory_capture = false;
         bool paused = false, paused_minimized = false;
         unsigned rendered_frames = 0;
         std::uint64_t next_frame_id = 1;
@@ -438,6 +450,7 @@ namespace SymoCraft::Application {
                               << window.Width() << ',' << window.Height() << "; rendered_frames=" << rendered_frames << std::endl;
                 paused_minimized = window.Minimized();
                 state.input.Clear(); state.pointers.clear(); window.ResetInput();
+                state.run->inventory.ResetGestures();
                 state.run->session->Pause(); paused = true;
                 state.debug.Pause();
                 previous_frame_time = current_frame_time;
@@ -449,6 +462,10 @@ namespace SymoCraft::Application {
                 state.input.Clear(); state.pointers.clear(); window.ResetInput();
                 state.run->session->Pause();
                 if (!state.DemoMode() || state.demo.Playing()) state.run->session->Resume();
+                if (use_inventory) {
+                    state.run->inventory.ResetGestures();
+                    window.SetCursorMode(state.run->inventory.View().open ? CursorMode::Normal : CursorMode::Lock);
+                }
                 window.CaptureInput(state.input);
                 std::cout << "[runtime] resumed; extent=" << window.Width() << ',' << window.Height()
                           << "; rendered_frames=" << rendered_frames << std::endl;
@@ -456,7 +473,15 @@ namespace SymoCraft::Application {
             paused = false;
             const double delta = current_frame_time - previous_frame_time;
             previous_frame_time = current_frame_time;
-            if (state.input.Down(Key::Escape)) { window.Close(); state.input.Clear(); break; }
+            Detail::InventoryRouting routing;
+            if (use_inventory) {
+                auto& inventory = state.run->inventory;
+                routing = inventory.Route(*state.run->session, state.input, window.Width(), window.Height());
+                if (routing.cursor_changed) window.SetCursorMode(inventory.View().open ? CursorMode::Normal : CursorMode::Lock);
+            }
+            if (use_inventory ? routing.close_window : state.input.Down(Key::Escape)) {
+                window.Close(); state.input.Clear(); break;
+            }
             if (state.DemoMode()) {
                 const auto pressed = [&](Key key) { return state.input.pressed[static_cast<std::size_t>(key)]; };
                 if (pressed(Key::E) || pressed(Key::Q)) {
@@ -493,9 +518,17 @@ namespace SymoCraft::Application {
                     }
                 } else if (!state.DemoMode()) {
                     intent = MapInput(state.input);
-                    state.pointers.reserve(state.input.pointer_events.size());
-                    for (const auto& event : state.input.pointer_events)
-                        state.pointers.push_back({event.mouse_dx, event.mouse_dy, event.scroll_y});
+                    if (routing.suppress_world) {
+                        intent.allow_interaction = intent.place = intent.remove = false;
+                        intent.player.next_block = intent.player.previous_block = false;
+                    } else {
+                        if (routing.block_left) intent.remove = false;
+                        if (routing.block_right) intent.place = false;
+                        state.pointers.reserve(state.input.pointer_events.size());
+                        for (const auto& event : state.input.pointer_events)
+                            if (event.kind == InputKind::Motion || (!use_inventory && event.kind == InputKind::Wheel))
+                                state.pointers.push_back({event.mouse_dx, event.mouse_dy, event.scroll_y});
+                    }
                 }
                 if (state.DemoMode()) intent.allow_interaction = false;
                 const float effective_seconds = resumed ? 0.0f : static_cast<float>(std::min(delta, 0.1));
@@ -591,6 +624,10 @@ namespace SymoCraft::Application {
                 }
             }
 
+            if (use_inventory) {
+                if (auto mesh = state.run->inventory.Redraw(*state.run->session, window.Width(), window.Height()))
+                    state.renderer->SetInventoryMesh(*mesh);
+            }
             if (next_frame_id == (std::numeric_limits<std::uint64_t>::max)())
                 throw std::overflow_error("game frame identity exhausted");
             auto display_lens = result.lens;
@@ -601,7 +638,7 @@ namespace SymoCraft::Application {
             const float sky_brightness = state.renderer->Backend() == Rendering::Backend::D3D12 ?
                 eye_skylight.Update(world, view.position, scene_delta, rebuilt_chunks != 0) : 1.0f;
             constexpr float render_distance = static_cast<float>(World::chunk_radius * k_chunk_length);
-            const auto frame = state.renderer->Render(frame_id, view, state.DemoMode() ? std::nullopt : Selection(result), false,
+            const auto frame = state.renderer->Render(frame_id, view, (state.DemoMode() || state.run->inventory.View().open) ? std::nullopt : Selection(result), inventory_capture,
                                                       static_cast<float>(animation_time_seconds), render_distance, sky_brightness);
             const auto present_end = Clock::now();
             if (state.renderer->Modern()) {
@@ -612,6 +649,9 @@ namespace SymoCraft::Application {
                 frame_statistics.physical_steps,
                 std::array<double, 3>{result.pose.position.x, result.pose.position.y, result.pose.position.z}, state.debug_backend);
 
+            if (use_inventory && inventory_probe)
+                inventory_capture = inventory_probe(inventory_context, state.run->inventory.View(), result,
+                                                    frame.result, window.Width(), window.Height());
             if (state.DemoMode() && demo_probe) {
                 Detail::DemoSnapshot snapshot;
                 snapshot.round = state.demo.Round(); snapshot.world_id = world.Identity(); snapshot.frame_id = frame_id;
