@@ -6,18 +6,16 @@
 #include <optional>
 
 namespace SymoCraft::Simulation::Detail {
-    struct NpcDiagnosticsAdapter;
+    class DropRuntime;
     struct NpcComponent {
         NpcConfig config;
         ActionSnapshot action;
         World::HarvestTarget target{};
-        World::HarvestRule rule{};
         glm::vec3 work_position{0.0f};
         double blocked_elapsed{};
         float previous_distance{};
         glm::vec3 step_origin{0.0f};
         double horizontal_distance{};
-        std::vector<ResourceCount> resources;
     };
     class NpcRuntime final {
     public:
@@ -33,9 +31,9 @@ namespace SymoCraft::Simulation::Detail {
         void BeforePhysics();
         void AfterPhysics();
         void Pause();
-        void Commit(World::VoxelWorld& world);
+        void Commit(World::VoxelWorld& world, DropRuntime& drops);
     private:
-        friend struct NpcDiagnosticsAdapter;
+        std::vector<ResourceCount> Resources(ECS::EntityId entity) const;
         NpcComponent& Require(ECS::EntityId entity);
         const NpcComponent& Require(ECS::EntityId entity) const;
         bool ValidWorkPosition(ECS::EntityId entity, const NpcComponent& npc) const;
@@ -45,6 +43,5 @@ namespace SymoCraft::Simulation::Detail {
         const World::VoxelWorld& world_;
         std::vector<ECS::EntityId> entities_;
         ActionId next_action_ = 1;
-        bool fail_after_remove_ = false;
     };
 }

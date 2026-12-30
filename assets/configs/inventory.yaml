@@ -12,6 +12,17 @@ items:
   - {id: furnace, category: blocks, width: 2, height: 2, limit: 1, rotate: false}
   - {id: pack, category: gear, width: 2, height: 2, limit: 1, rotate: false, slot: back, extra_rows: 2}
   - {id: belt, category: gear, width: 2, height: 1, limit: 1, rotate: true, slot: waist, extra_slots: 2}
+  - {id: grass_block, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: sand, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: dirt, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: stone, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_log, category: wood, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_leaves, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_planks, category: wood, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: birch_planks, category: wood, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: cobblestone, category: blocks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: wood, category: wood, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_seed, category: seeds, width: 1, height: 1, limit: 32, rotate: false}
 initial:
   - {id: pack, count: 1}
   - {id: chest, count: 1}

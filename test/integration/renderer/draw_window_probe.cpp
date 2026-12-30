@@ -233,6 +233,96 @@ using Revisions=std::map<std::pair<int,int>,World::Revision>;
 Revisions RevisionsOf(const World::VoxelWorld& world) {
     Revisions result; world.VisitMeshes([&](const World::WorldMeshRecord& item) { result[{item.identity.chunk.x,item.identity.chunk.y}]=item.revision; }); return result;
 }
+void DropWindow(Backend backend, unsigned samples, const std::filesystem::path& output, Value& report) {
+    OwnedWindow owner(backend,960,540);
+    auto& window=*owner.value;
+    StartupOptions options;
+    options.renderer=backend==Backend::Vulkan ? "vulkan" : "d3d12";
+    options.requested_samples=samples;
+    options.enable_validation=true;
+    Application::Detail::GameRenderer renderer(window,options);
+    const auto bytes=Assets::ReadBytes(Assets::Resolve("configs/blockFormats.yaml"));
+    auto definition=World::BlockDefinition::FromConfig(std::string(bytes.begin(),bytes.end()));
+    definition.ValidateTextureLayers(renderer.LoadAtlas(Assets::Resolve("textures/texture_atlas.png")));
+    auto world=World::VoxelWorld::Create(std::move(definition),{424242,2,false});
+    for(int x=-5;x<=5;++x) for(int z=-2;z<5;++z)
+        world->TryEdit({World::EditOperation::Set,{x,199,z},5});
+    world->RebuildDirtyMeshes();
+    renderer.Synchronize(*world);
+    const Simulation::PlayerView view{{.5f,200.5f,5.5f},{0,0,-1},{0,1,0},45,.1f,2000.f};
+    std::uint64_t id=1;
+    const auto read=[&](const char* name) {
+        window.PollInt();
+        auto frame=renderer.Render(id++,view,{},true).result;
+        Check(frame.screenshot.has_value(),"Missing item drop readback");
+        Save(report,output,name,*frame.screenshot);
+        return std::move(*frame.screenshot);
+    };
+    // Compare the projected item regions. Temporal filtering changes edge and
+    // terrain samples even with a stationary camera. Require a visible footprint
+    // and bound variation to a small fraction of the real disappearance signal.
+    const auto changed=[](const Screenshot& a,const Screenshot& b,int center,int y=320) {
+        size_t n=0;
+        Check(a.extent.width==b.extent.width && a.extent.height==b.extent.height,"Drop readback size changed");
+        const float scale=a.extent.height/540.f;
+        const int x=int(a.extent.width/2 + (center-480)*scale);
+        for(int j=int((y-42)*scale);j<int((y+28)*scale);++j)
+            for(int i=x-int(30*scale);i<x+int(30*scale);++i)
+                n+=!Near(Pixel(a,i,j),Pixel(b,i,j));
+        return n;
+    };
+    const auto empty=read("empty");
+    std::vector<Simulation::ItemDrop> piles{
+        {1,{"wood",5},{-1.f,201.5f,.5f}},
+        {2,{"wood",2},{2.f,201.5f,.5f}},
+        {3,{"oak_seed",1},{.5f,201.5f,.5f}},
+        {4,{"stone",1},{3.f,201.5f,.5f}}};
+    renderer.SetDrops(piles);
+    for(auto& pile:piles) { pile.position.y=200.125f; pile.grounded=true; }
+    const auto falling=read("falling");
+    renderer.SetDrops(piles);
+    const auto landed=read("landed");
+    for(int x : {284,480,676,806})
+        Check(changed(empty,falling,x,140)>100 && changed(landed,falling,x)>100,"Drop transforms not copied or visible");
+    piles.front().item.quantity=3;
+    renderer.SetDrops(piles);
+    const auto partial=read("partial");
+    const auto left=changed(empty,landed,284);
+    const auto right=changed(empty,landed,676);
+    Check(left>500 && right>500 && changed(partial,empty,284)>left*9/10 &&
+          changed(partial,landed,284)<left/10,"Partial pickup removed a pile");
+    const auto tail=std::span<const Simulation::ItemDrop>(piles).subspan(1);
+    renderer.SetDrops(tail);
+    const auto collected=read("first-collected");
+    Check(changed(landed,collected,284)>left*9/10 && changed(collected,empty,676)>right*9/10 &&
+          changed(landed,collected,676)<right/10,"Same-item instances collapsed");
+    renderer.SetDrops(tail.subspan(1));
+    const auto seed=read("seed-and-stone");
+    renderer.SetDrops(tail.last(1));
+    const auto stone=read("stone");
+    Check(changed(collected,seed,676)>100 && changed(seed,stone,480)>50 && changed(stone,empty,806)>100,
+          "Missing resource, seed or material geometry");
+
+    world->TryEdit({World::EditOperation::Set,{-1,200,2},5});
+    world->RebuildDirtyMeshes();
+    renderer.Synchronize(*world);
+    renderer.SetDrops(piles);
+    const auto behind=read("behind-wall");
+    renderer.SetDrops(tail);
+    const auto visible=read("wall");
+    Check(changed(landed,behind,284)>500 && changed(behind,visible,284)<left/10,"Drops bypassed world depth");
+    // Submit without a readback fence, then release the old scene immediately.
+    renderer.SetDrops(piles);
+    renderer.Render(id++,view,{});
+    renderer.ReleaseWorld(world->Identity());
+    const auto released=read("released");
+    renderer.SetDrops({});
+    const auto cleared=read("cleared");
+    for(int x : {284,480,676,806})
+        Check(changed(cleared,released,x)<changed(landed,empty,x)/10,"Retained drops after scene release");
+    renderer.Shutdown();
+    owner.Close();
+}
 void WorldWindow(Backend backend, unsigned samples, const std::filesystem::path& output, Value& report) {
     const auto passes = backend == Backend::D3D12 ? Test::ReadPassCounts(Assets::Resolve("shaders/d3d12")) : Test::PassCounts{};
     OwnedWindow owner(backend,1920,1080); auto& window=*owner.value; const auto hwnd=Platform::NativeBridge::GetHandle(window);
@@ -357,11 +447,12 @@ int main(int argc, char** argv) {
     int code=1;
     try {
         const std::string backend_name=argv[1], mode=argv[2]; const unsigned samples=std::stoul(argv[4]);
-        Check((backend_name=="vulkan" || backend_name=="d3d12") && (mode=="drawing" || mode=="world-window") && (samples==1 || samples==4),"invalid backend/mode/samples");
+        Check((backend_name=="vulkan" || backend_name=="d3d12") && (mode=="drawing" || mode=="world-window" || mode=="drops") && (samples==1 || samples==4),"invalid backend/mode/samples");
         const auto backend=backend_name=="vulkan" ? Backend::Vulkan : Backend::D3D12;
         report["backend"]=backend_name; report["mode"]=mode; report["samples"]=samples;
         Check(argc == 5 || (mode == "drawing" && backend == Backend::D3D12), "Shader-root override only applies to D3D12 texture diagnostics");
         if (mode == "drawing") Drawing(backend, samples, output, report, argc == 6 ? argv[5] : "");
+        else if (mode == "drops") DropWindow(backend, samples, output, report);
         else WorldWindow(backend, samples, output, report);
         report["success"]=true; code=0;
     } catch (const std::exception& error) { report["error"]=error.what(); std::cerr << "[probe] " << error.what() << '\n'; }

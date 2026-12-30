@@ -2,6 +2,7 @@
 #pragma once
 
 #include <symocraft/ecs/entity.h>
+#include <symocraft/foundation/document.h>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -32,6 +33,7 @@ namespace SymoCraft::Simulation {
         std::vector<ItemDefinition> items;
         std::vector<ItemAmount> initial_player;
         std::vector<std::string> initial_bindings;
+        static InventoryConfig FromDocument(const Data::Value& data);
         const ItemDefinition* Find(std::string_view id) const;
     };
     struct Cell {

@@ -1,6 +1,10 @@
 #include <symocraft/simulation/session.h>
 #include <symocraft/simulation/component.h>
 #include "npc_diagnostics.h"
+#include <symocraft/foundation/document_io.h>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -26,27 +30,49 @@ namespace {
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
     }
+    InventoryConfig rules;
     struct Fixture {
         ECS::Registry registry;
         std::unique_ptr<World::VoxelWorld> world;
         std::unique_ptr<SimulationSession> session;
-        explicit Fixture(const World::BlockDefinition& definition) {
+        explicit Fixture(const World::BlockDefinition& definition, DropSettings settings = {},
+                         InventoryConfig config = rules, PlayerPose pose = {{-2.5f, 200.9f, .5f}, 0, -20}) {
             Register(registry);
             world = World::VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
             for (int x = -6; x <= 6; ++x) for (int z = -6; z <= 6; ++z)
                 world->TryEdit({World::EditOperation::Set, {x, 199, z}, 5});
             world->TryEdit({World::EditOperation::Set, {0, 200, 0}, 6});
-            session = SimulationSession::Create(registry, *world, {{-2.5f, 200.9f, .5f}, 0, -20});
+            session = SimulationSession::Create(registry, *world, pose, std::move(config), settings);
         }
-        ECS::EntityId Add(std::uint64_t key = 1, glm::vec3 position = {-.5f, 200.9f, .5f}, NpcKind kind = NpcKind::Human) {
+        ECS::EntityId Add(std::uint64_t key = 1, glm::vec3 position = {-.5f, 200.9f, .5f}, NpcKind kind = NpcKind::Human,
+                          std::vector<ItemAmount> stock = {}) {
             NpcConfig config;
             config.kind = kind;
             config.order_key = key;
             config.position = position;
-            return session->AddNpc(config);
+            return session->AddNpc(config,stock);
         }
         AdvanceResult Advance(double seconds = .1) { return session->Advance(seconds, {}); }
-        void Step(double seconds = .1) { const auto result = Advance(seconds); session->CommitFrame(*world, result); }
+        void Step(double seconds = .1) {
+            const auto result = Advance(seconds);
+            if (result.requires_commit) session->CommitFrame(*world, result);
+        }
+        AdvanceResult Aim() {
+            AdvanceInput input;
+            input.remove = true;
+            const auto result = session->Advance(.1, input);
+            Require(result.requires_commit && result.edit && result.edit->position == World::BlockCoord(0,200,0),
+                    "Expected player removal at origin");
+            return result;
+        }
+        void Break() { const auto frame = Aim(); session->CommitFrame(*world,frame); }
+        void WaitForPickup(int limit = 10) {
+            for (int i=0; i<limit; ++i) {
+                Step();
+                if (!session->LastPickups().empty()) return;
+            }
+            throw std::runtime_error("No pickup after landing");
+        }
         AdvanceResult Ready(ECS::EntityId entity) {
             for (unsigned frame = 0; frame < 120; ++frame) {
                 auto result = Advance();
@@ -58,6 +84,295 @@ namespace {
             throw std::runtime_error("NPC did not reach harvest-ready within bounded sequence");
         }
     };
+    constexpr World::BlockCoord origin{0,200,0};
+    const PlayerPose close_pose{{-1.f,200.9f,.5f},0,-35};
+    void DropAssembly(const World::BlockDefinition& definition) {
+        for (const auto* missing : {"wood","stone","oak_seed"}) {
+            auto config = rules;
+            std::erase_if(config.items,[&](const auto& item){ return item.id == missing; });
+            Throws<Rejected>([&] { Fixture f(definition,{},config); });
+        }
+        for (const auto& extra : std::vector<ExtraProduct>{{6,{"absent",1}},{6,{"wood",0}},{9,{"wood",1}}})
+            Throws<Rejected>([&] { Fixture f(definition,{true,{extra}}); });
+
+        Fixture f(definition,{true,{{6,{"fruit",3}}}});
+        const auto player = f.session->PlayerEntity();
+        const auto before = f.session->InspectInventory(player);
+        const auto frame = f.Aim();
+        Require(f.session->Drops().empty(),"Scenery edit spawned drops");
+        auto changed = frame;
+        changed.edit.reset();
+        Throws<Rejected>([&] { f.session->EditInventory(before.Version(),{}); });
+        Throws<Rejected>([&] { f.session->TransferInventory(before.Version(),Transfer::Take,{}); });
+        Fixture foreign(definition);
+        const auto other = foreign.Aim();
+        Throws<Rejected>([&] { f.session->CommitFrame(*foreign.world,frame); });
+        Throws<Rejected>([&] { f.session->CommitFrame(*f.world,other); });
+        f.session->CommitFrame(*f.world,changed);
+        Throws<Rejected>([&] { f.session->CommitFrame(*f.world,frame); });
+        const auto piles = f.session->Drops();
+        Require(piles.size()==2 && piles.front().item==ItemAmount{"wood",2} && piles.back().item==ItemAmount{"fruit",3} &&
+                f.session->InspectInventory(player)==before, "Player product mismatch or immediate inventory credit");
+        foreign.world->TryEdit({World::EditOperation::Remove,origin});
+        foreign.world->TryEdit({World::EditOperation::Set,origin,6});
+        foreign.session->CommitFrame(*foreign.world,other);
+        Require(foreign.session->Drops().empty() && foreign.session->LastPlayerFailure()==ActionFailure::InvalidTarget &&
+                foreign.world->QueryBlock(origin).block.block_id==6,"Stale player batch affected replacement");
+
+        Fixture stone(definition);
+        stone.world->TryEdit({World::EditOperation::Set,origin,5});
+        Require(!stone.world->CaptureHarvestTarget(origin),"Stone unexpectedly harvestable");
+        stone.Break();
+        Require(stone.session->Drops().size()==1 && stone.session->Drops().front().item==ItemAmount{"stone",1},
+                "No ordinary material from player removal");
+        stone.world->TryEdit({World::EditOperation::Set,origin,5});
+        AdvanceInput input;
+        input.place = input.remove = true;
+        auto cooldown = stone.session->Advance(.05,input);
+        Require(!cooldown.edit,"Cooldown lost after removal");
+        stone.session->CommitFrame(*stone.world,cooldown);
+        stone.Step();
+        const auto stock = stone.session->InspectInventory(stone.session->PlayerEntity());
+        const auto placement = stone.session->Advance(.1,input);
+        Require(placement.edit && placement.edit->operation==World::EditOperation::Set,"Placement lost priority");
+        stone.session->CommitFrame(*stone.world,placement);
+        Require(stone.session->InspectInventory(stock.actor)==stock && stone.session->Drops().size()==1,
+                "Placement consumed stock or produced a pile");
+
+        Fixture tree(definition);
+        const World::BlockCoord leaf{0,201,0};
+        tree.world->TryEdit({World::EditOperation::Set,leaf,7});
+        tree.world->RegisterTree(origin,std::array{origin,leaf});
+        tree.Break();
+        const auto canopy = tree.session->Drops();
+        Require(canopy.size()==3 && canopy.back().item==ItemAmount{"oak_seed",1} &&
+                canopy.back().position==glm::vec3(leaf)+.5f,"Seed was not published at its original leaf");
+    }
+
+    void CommitFaults(const World::BlockDefinition& definition) {
+        using Fault = Detail::DropFault;
+        for (bool player : {false,true}) {
+            for (auto fault : {Fault::None,Fault::Overflow,Fault::RejectRemoval,Fault::WorldFailure,Fault::AfterRemove}) {
+                Fixture f(definition);
+                const auto actor = player ? f.session->PlayerEntity() : f.Add();
+                if (!player) f.session->StartHarvest(actor,origin);
+                const auto frame = player ? f.Aim() : f.Ready(actor);
+                const auto before = f.session->InspectInventory(actor);
+                const auto target = f.world->CaptureTarget(origin);
+                Detail::NpcDiagnosticsAdapter::Inject(*f.session,fault);
+                fail_next_allocation = fault==Fault::None;
+                try {
+                    f.session->CommitFrame(*f.world,frame);
+                    Require(fault!=Fault::WorldFailure && fault!=Fault::AfterRemove,"Fatal commit fault did not escape");
+                    const auto reason = player ? f.session->LastPlayerFailure() : f.session->InspectNpc(actor).action.failure;
+                    Require(reason==(fault==Fault::None ? ActionFailure::DropPreparation :
+                            fault==Fault::Overflow ? ActionFailure::DropOverflow : ActionFailure::WorldRejected) &&
+                            f.session->InspectInventory(actor)==before && f.session->State()==SessionState::Ready,
+                            "Recoverable removal fault changed inventory or reason");
+                } catch (const HarvestCommitFailed& error) {
+                    const bool changed = fault==Fault::AfterRemove;
+                    Require(error.Entity()==actor && (error.Action()==0)==player && error.WorldChanged()==changed &&
+                            !error.DropsPublished() && f.session->State()==SessionState::Failed &&
+                            error.Stage()==(changed ? HarvestCommitStage::PublishDrops : HarvestCommitStage::WorldRemove),
+                            "Wrong committed range");
+                    if (!changed) Throws<std::overflow_error>([&]{ std::rethrow_if_nested(error); });
+                    Throws<Rejected>([&]{ f.Step(); });
+                }
+                Require(!fail_next_allocation && f.session->Drops().empty() &&
+                        f.world->IsHarvestTargetValid(*target)==(fault!=Fault::AfterRemove),"Fault changed target or pile");
+                Throws<Rejected>([&]{ f.session->CommitFrame(*f.world,frame); });
+            }
+        }
+    }
+
+    void Falling(const World::BlockDefinition& definition) {
+        for (const auto rate : {30,60,120}) {
+            Fixture f(definition);
+            f.world->TryEdit({World::EditOperation::Remove,{0,199,0}});
+            f.world->TryEdit({World::EditOperation::Set,{0,186,0},5});
+            f.world->TryEdit({World::EditOperation::Set,{0,182,0},5});
+            f.Break();
+            auto pile = [&]{ return f.session->Drops().at(0); };
+            const auto initial = pile();
+            f.Step(.00001);
+            Require(pile().position==initial.position && !pile().grounded,"Zero-step fall");
+            f.Step(.1);
+            const auto moving = pile();
+            Require(moving.position.y<initial.position.y && !moving.checked,"No fixed-step falling");
+            f.session->Pause();
+            f.session->Resume();
+            f.Step(5);
+            Require(pile().position==moving.position,"Caught up paused motion");
+            for(int i=0;i<rate*2;++i) f.Step(1./rate);
+            Require(pile().grounded && pile().checked && std::abs(pile().position.y-187.125f)<.002f,"Missed high platform");
+            f.world->TryEdit({World::EditOperation::Remove,{0,186,0}});
+            for(int i=0;i<rate;++i) f.Step(1./rate);
+            Require(pile().grounded && pile().id==initial.id && std::abs(pile().position.y-183.125f)<.002f &&
+                    pile().item==initial.item,"Lost or duplicated unsupported pile");
+        }
+        Fixture f(definition,{},rules,close_pose);
+        f.Break();
+        f.world->TryEdit({World::EditOperation::Set,origin,5});
+        for (int i=0;i<8;++i) f.Step();
+        Require(f.session->Drops().size()==1 && !f.session->Drops()[0].checked,"Collected through new block");
+        f.world->TryEdit({World::EditOperation::Remove,origin});
+        f.WaitForPickup();
+        Require(f.session->Drops().empty() && f.session->ItemCount(f.session->PlayerEntity(),"wood")==2,
+                "Unblocked pile did not reach nearby player");
+    }
+
+    void Sharing(const World::BlockDefinition& definition) {
+        auto config = rules;
+        config.npc_cells = 1;
+        Fixture f(definition,{true,{{6,{"fruit",5}}}},config);
+        const auto cutter=f.Add(1,{-.5f,200.9f,.5f},NpcKind::Human,{{"stone",32}});
+        const auto first=f.Add(2,{1.5f,200.9f,.5f},NpcKind::Human,{{"fruit",10}});
+        const auto second=f.Add(3,{.5f,200.9f,1.5f},NpcKind::Human,{{"fruit",4}});
+        f.session->StartHarvest(cutter,origin);
+        f.session->CommitFrame(*f.world,f.Ready(cutter));
+        Require(f.session->Drops().size()==2 && f.session->InspectNpc(cutter).action.phase==ActionPhase::Succeeded &&
+                f.session->InspectNpc(cutter).resources.front().resource_id=="stone","Full cutter lost stock or failed harvest");
+        Detail::NpcDiagnosticsAdapter::RejectStoreOnce(*f.session,second);
+        f.WaitForPickup();
+        const auto partial = f.session->LastPickups();
+        const auto rest = f.session->Drops();
+        Require(partial.size()==1 && partial[0].actor==first && partial[0].item==ItemAmount{"fruit",2} &&
+                rest.size()==2 && rest[1].id==partial[0].drop && rest[1].item.quantity==3 &&
+                f.session->ItemCount(second,"fruit")==4,"Stale second store changed a share");
+        f.Step();
+        const auto final = f.session->LastPickups();
+        Require(final.size()==1 && final[0].actor==second && final[0].item.quantity+partial[0].item.quantity==5 &&
+                final[0].drop==partial[0].drop && final[0].frame!=partial[0].frame && final[0].session==partial[0].session &&
+                f.session->ItemCount(first,"fruit")==12 && f.session->ItemCount(second,"fruit")==7,
+                "Failed to collect the remainder exactly once");
+        f.Step();
+        Require(f.session->Drops().size()==1 && f.session->Drops()[0].item==ItemAmount{"wood",2} &&
+                f.session->LastPickups().empty(),"Full inventory discarded wood");
+        Require(f.session->TransferInventory(f.session->VersionOf(cutter),Transfer::Take,
+                std::array{ItemAmount{"stone",32}})==InventoryError::None,"Cannot release space");
+        f.Step();
+        Require(f.session->Drops().empty() && f.session->ItemCount(cutter,"wood")==2,"Space release ignored");
+
+        Fixture contest(definition);
+        const auto winner=contest.Add(1,{-.5f,200.9f,.5f},NpcKind::Human,{{"wood",3}});
+        const auto loser=contest.Add(2,{1.5f,200.9f,.5f},NpcKind::Human,{{"wood",4}});
+        contest.session->StartHarvest(winner,origin);
+        contest.session->StartHarvest(loser,origin);
+        contest.session->CommitFrame(*contest.world,contest.Ready(winner));
+        contest.registry.GetComponent<Transform>(loser).position.x=1.25f;
+        contest.WaitForPickup();
+        Require(contest.session->InspectNpc(loser).action.phase==ActionPhase::Failed &&
+                contest.session->InspectNpc(loser).resources[0].quantity==6 &&
+                contest.session->InspectNpc(winner).resources[0].quantity==3 &&
+                contest.session->LastPickups()[0].actor==loser,"Credited cutter instead of nearer collector");
+    }
+
+    void CapacityAndIdentity(const World::BlockDefinition& definition) {
+        auto config = rules;
+        config.initial_player.clear();
+        config.initial_bindings.clear();
+        config.columns = config.rows = 1;
+        for (auto& item : config.items) if (item.id=="wood") item.stack_limit=2;
+        Fixture f(definition,{true,{{6,{"stone",1}}}},config,close_pose);
+        const auto player = f.session->PlayerEntity();
+        const auto old = f.session->InspectInventory(player);
+        f.Break();
+        const auto published = f.session->Drops();
+        f.WaitForPickup();
+        Require(published.size()==2 && f.session->LastPickups().size()==1 &&
+                f.session->LastPickups()[0].drop==published[0].id && f.session->Drops().size()==1 &&
+                f.session->Drops()[0].id==published[1].id && f.session->ItemCount(player,"wood")==2 &&
+                old.stock.totals.empty() && f.session->EditInventory(old.Version(),{})==InventoryError::Stale,
+                "Last cell was spent twice or old snapshot changed");
+        config.rows=4;
+        config.initial_player={{"wood",2}};
+        config.npc_cells=4;
+        Fixture rotated(definition,{true,{{6,{"stick",1}}}},config,close_pose);
+        rotated.Break();
+        rotated.WaitForPickup();
+        Require(rotated.session->InspectInventory(rotated.session->PlayerEntity()).player->stacks.back().rotated,
+                "Pickup ignored rotatable space");
+        config.rows=1;
+        config.columns=8;
+        config.initial_player={{"wood",6}};
+        Fixture split(definition,{true,{{6,{"chest",1}}}},config,close_pose);
+        const auto farther=split.Add(1,{2.25f,200.9f,.5f});
+        const auto move = [&](int from, int to) {
+            const auto v = split.session->VersionOf(split.session->PlayerEntity());
+            Require(split.session->EditInventory(v,{EditKind::Move,{from,0},{to,0}})==InventoryError::None,
+                    "Cannot prepare noncontiguous player cells");
+        };
+        move(2,6);
+        move(1,4);
+        split.Break();
+        split.WaitForPickup();
+        Require(split.session->InspectInventory(split.session->PlayerEntity()).stock.used==4 &&
+                split.session->ItemCount(farther,"chest")==1 && split.session->InspectInventory(farther).stock.used==4 &&
+                split.session->ItemCount(split.session->PlayerEntity(),"chest")==0,"NPC equivalent cells ignored");
+
+        Fixture blocked(definition,{false},rules,close_pose);
+        const auto zombie=blocked.Add(1,{.5f,200.9f,1.5f},NpcKind::Zombie);
+        const auto behind=blocked.Add(2,{2.25f,200.9f,.5f});
+        blocked.Break();
+        blocked.world->TryEdit({World::EditOperation::Set,{1,200,0},5});
+        for(int i=0;i<8;++i) blocked.Step();
+        Require(blocked.session->Drops().size()==1 && blocked.session->Drops()[0].checked &&
+                blocked.session->ItemCount(zombie,"wood")==0 && blocked.session->ItemCount(behind,"wood")==0,
+                "Observer, zombie or occluded NPC collected");
+        const auto frame=blocked.Advance();
+        blocked.session->RemoveNpc(behind);
+        blocked.world->TryEdit({World::EditOperation::Remove,{1,200,0}});
+        blocked.session->CommitFrame(*blocked.world,frame);
+        const auto replacement=blocked.Add(2,{2.25f,200.9f,.5f});
+        blocked.session->Pause();
+        blocked.session->Resume();
+        blocked.Step(2);
+        Require(blocked.session->Drops().size()==1 && blocked.session->LastPickups().empty(),"Zero-time pickup");
+        blocked.Step();
+        Require(replacement!=behind && blocked.session->Drops().empty() && blocked.session->LastPickups()[0].actor==replacement,
+                "Pickup reused removed identity");
+
+        Fixture tie(definition,{},rules,{{-.5f,200.9f,.5f},0,-55});
+        tie.Add(2,{1.5f,200.9f,.5f});
+        tie.Add(1,{.5f,200.9f,1.5f});
+        tie.Break();
+        tie.WaitForPickup();
+        Require(tie.session->LastPickups()[0].actor==tie.session->PlayerEntity(),"Player tie key changed");
+    }
+
+    void BoundedBacklog(const World::BlockDefinition& definition) {
+        DropSettings settings;
+        settings.extras.assign(511,{6,{"wood",2}});
+        auto config=rules;
+        config.npc_cells=1;
+        Fixture f(definition,settings,config);
+        f.Add(1,{-.5f,200.9f,.5f},NpcKind::Human,{{"stone",32}});
+        for(unsigned key=2;key<=33;++key) f.Add(key,{-5.5f,200.9f,-5.5f});
+        f.Break();
+        const auto measure=[&](const char* phase, int frames) {
+            const auto start=std::chrono::steady_clock::now();
+            Detail::DropMetrics total;
+            for(int i=0;i<frames;++i) {
+                f.Step(1./60);
+                const auto m=Detail::NpcDiagnosticsAdapter::Metrics(*f.session);
+                total.steps+=m.steps;
+                total.candidates+=m.candidates;
+                total.rays+=m.rays;
+                total.capacities+=m.capacities;
+                total.storage_bytes=m.storage_bytes;
+            }
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/frames;
+            std::cout<<"512 piles "<<phase<<" ms/frame="<<ms<<" steps="<<total.steps/frames
+                     <<" candidates="<<total.candidates/frames<<" rays="<<total.rays/frames
+                     <<" capacities="<<total.capacities/frames<<" reserved pile/record bytes="<<total.storage_bytes<<'\n';
+            Require(f.session->Drops().size()==512 && total.candidates<=1024u*frames,"Unbounded scan or lost backlog");
+            return total;
+        };
+        Require(measure("falling",8).steps>0,"No active physics in falling workload");
+        for(int i=0;i<10;++i) f.Step(1./60);
+        Require(measure("full",30).capacities==512*30,"Missing grounded capacity checks");
+    }
+
     void AssemblyAndIsolation(const World::BlockDefinition& definition) {
         Fixture f(definition);
         const auto human = f.Add();
@@ -114,14 +429,17 @@ namespace {
             f.session->CommitFrame(*f.world,frame);
             const auto winner=f.session->InspectNpc(first);
             const auto loser=f.session->InspectNpc(second);
-            Require(winner.action.phase==ActionPhase::Succeeded && winner.resources.size()==1 && winner.resources[0].quantity==2,
-                    "Explicit order did not pick a single credited winner");
+            Require(winner.action.phase==ActionPhase::Succeeded && winner.resources.empty() &&
+                    f.session->InspectInventory(first)==inventory && f.session->Drops().size()==1 &&
+                    f.session->Drops()[0].item==ItemAmount{"wood",2}, "Expected exactly one uncredited pile");
             Require(loser.action.phase==ActionPhase::Failed && loser.resources.empty(), "Loser received resources");
             Throws<Rejected>([&] { f.session->CommitFrame(*f.world,frame); });
+            f.WaitForPickup();
+            Require(f.session->LastPickups().front().actor==first, "Tied collectors did not use scene key");
             for (unsigned i=0;i<4;++i) f.Step();
             Require(f.session->InspectNpc(first).resources[0].quantity==2, "Repeated advance credited a terminal action");
-            Require(f.session->InspectInventory(first)==inventory && f.session->InspectInventory(second).stock.totals.empty(),
-                    "Harvest also credited inventory");
+            Require(f.session->ItemCount(first,"wood")==2 && f.session->InspectInventory(second).stock.totals.empty() &&
+                    f.session->Drops().empty(), "Inventory does not match collected pile");
         }
     }
     void TargetReplacementAndRemoval(const World::BlockDefinition& definition) {
@@ -141,15 +459,15 @@ namespace {
         f.session->CommitFrame(*f.world,ready);
         Require(f.world->QueryBlock({0,200,0}).block.block_id==6, "Removed NPC still consumed target");
     }
-    void CreditPreparation(const World::BlockDefinition& definition) {
+    void DropPreparation(const World::BlockDefinition& definition) {
         Fixture f(definition);
         const auto first=f.Add(1), second=f.Add(2);
-        Detail::NpcDiagnosticsAdapter::SetResource(*f.session,first,"wood",(std::numeric_limits<std::uint64_t>::max)());
+        Detail::NpcDiagnosticsAdapter::Inject(*f.session,Detail::DropFault::Overflow);
         f.session->StartHarvest(first,{0,200,0});
         f.session->StartHarvest(second,{0,200,0});
         auto frame=f.Ready(first);
         f.session->CommitFrame(*f.world,frame);
-        Require(f.session->InspectNpc(first).action.failure==ActionFailure::CreditOverflow, "Counter overflow was not rejected");
+        Require(f.session->InspectNpc(first).action.failure==ActionFailure::DropOverflow, "Counter overflow was not rejected");
         Require(f.session->InspectNpc(second).action.phase==ActionPhase::Succeeded, "Recoverable failure blocked later contender");
         Fixture allocation(definition);
         const auto actor=allocation.Add();
@@ -158,7 +476,7 @@ namespace {
         fail_next_allocation=true;
         allocation.session->CommitFrame(*allocation.world,frame);
         Require(!fail_next_allocation, "Preparation allocation fault was not reached");
-        Require(allocation.session->InspectNpc(actor).action.failure==ActionFailure::CreditPreparation &&
+        Require(allocation.session->InspectNpc(actor).action.failure==ActionFailure::DropPreparation &&
                 allocation.world->QueryBlock({0,200,0}).block.block_id==6, "Allocation failure consumed the block");
     }
     void PostRemovalFailure(const World::BlockDefinition& definition) {
@@ -166,17 +484,17 @@ namespace {
         const auto human=f.Add();
         f.session->StartHarvest(human,{0,200,0});
         const auto frame=f.Ready(human);
-        Detail::NpcDiagnosticsAdapter::FailAfterRemoveOnce(*f.session);
+        Detail::NpcDiagnosticsAdapter::Inject(*f.session,Detail::DropFault::AfterRemove);
         try { f.session->CommitFrame(*f.world,frame); throw std::runtime_error("Missing commit fault"); }
         catch (const HarvestCommitFailed& failure) {
-            Require(failure.Stage()==HarvestCommitStage::Credit && failure.WorldChanged() && !failure.ResourceCredited(),
+            Require(failure.Stage()==HarvestCommitStage::PublishDrops && failure.WorldChanged() && !failure.DropsPublished(),
                     "Partial commit facts are incorrect");
         }
         Require(f.session->State()==SessionState::Failed && f.world->QueryBlock({0,200,0}).block.block_id==1,
                 "Post-removal fault did not stop session or incorrectly restored target");
         Throws<Rejected>([&] { f.Advance(); });
     }
-    void PlayerPriority(const World::BlockDefinition& definition) {
+    void PlayerPriority(const World::BlockDefinition& definition, bool reject_player) {
         Fixture f(definition);
         const auto human=f.Add();
         f.session->StartHarvest(human,{0,200,0});
@@ -185,11 +503,16 @@ namespace {
             AdvanceInput intent;
             intent.remove=prior.phase==ActionPhase::Harvesting && prior.elapsed_seconds+.10001>=prior.duration_seconds;
             const auto result=f.session->Advance(.1,intent);
+            if (intent.remove && reject_player)
+                Detail::NpcDiagnosticsAdapter::Inject(*f.session,Detail::DropFault::RejectRemoval);
             f.session->CommitFrame(*f.world,result);
             if (intent.remove) {
                 Require(result.edit.has_value(), "Player priority fixture did not hit target");
-                Require(f.session->InspectNpc(human).action.phase==ActionPhase::Failed && f.session->InspectNpc(human).resources.empty(),
-                        "NPC submitted before ordinary player edit");
+                const auto npc=f.session->InspectNpc(human);
+                Require(npc.action.phase==(reject_player ? ActionPhase::Succeeded : ActionPhase::Failed) &&
+                        f.session->LastPlayerFailure()==(reject_player ? ActionFailure::WorldRejected : ActionFailure::None) &&
+                        npc.resources.empty() && f.session->Drops().size()==1 && f.session->LastPickups().empty(),
+                        "Player priority, rejection or same-frame isolation failed");
                 return;
             }
         }
@@ -240,6 +563,8 @@ namespace {
                 ready.action.phase == ActionPhase::Ready && ready.resources.empty(),
                 "Ready display claimed credit before commit");
         f.session->CommitFrame(*f.world, frame);
+        Require(f.session->NpcDisplays().front().resources.empty(),"Display credited uncollected products");
+        f.WaitForPickup();
         const auto completed = f.session->NpcDisplays().front();
         Require(completed.action.phase == ActionPhase::Succeeded && completed.resources.size() == 1 &&
                 completed.resources.front().quantity == 2 && ready.resources.empty() &&
@@ -288,23 +613,31 @@ void operator delete[](void* value,std::size_t) noexcept { std::free(value); }
 int main(int argc,char** argv) {
     try {
         Require(argc==2,"Expected block definition path");
+        rules = InventoryConfig::FromDocument(Data::LoadYamlFile(std::filesystem::path(argv[1]).parent_path() / "inventory.yaml"));
         std::ifstream file(argv[1],std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(file)),{});
         const auto place=text.find("oak_log:");
         Require(place!=std::string::npos,"Missing oak log fixture");
         text.insert(place+8,"\n  harvest: {seconds: 0.5, resource: wood, quantity: 2}");
         const auto definition=World::BlockDefinition::FromConfig(text);
+        DropAssembly(definition);
+        CommitFaults(definition);
+        Falling(definition);
+        Sharing(definition);
+        CapacityAndIdentity(definition);
+        BoundedBacklog(definition);
         AssemblyAndIsolation(definition);
         TimingAndPause(definition);
         OrderedContest(definition);
         TargetReplacementAndRemoval(definition);
-        CreditPreparation(definition);
+        DropPreparation(definition);
         PostRemovalFailure(definition);
-        PlayerPriority(definition);
+        PlayerPriority(definition,false);
+        PlayerPriority(definition,true);
         RealMovementAndBlockage(definition);
         WorkPositionIsRevalidatedAtCommit(definition);
         OwnedDisplayFacts(definition);
-        std::cout<<"NPC action contracts: 10 groups passed\n";
+        std::cout<<"NPC and drop contracts passed\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr<<"NPC action contracts failed: "<<error.what()<<'\n';

@@ -111,7 +111,7 @@ namespace SymoCraft::Application {
             Generation::Settings settings;
             settings.seed = options.seed ? *options.seed :
                 options.regression_scene ? TestScene::DefaultSeed : Generation::RandomSeed();
-            auto instance = World::VoxelWorld::Create(std::move(definition), settings, nullptr, npc_scene != nullptr);
+            auto instance = World::VoxelWorld::Create(std::move(definition), settings, nullptr, options.profile_scenario.empty());
             PreparedWorld world;
             world.instance = std::move(instance);
             world.report["generation"] = world.instance->Describe();
@@ -205,6 +205,7 @@ namespace SymoCraft::Application {
         std::optional<Simulation::AdvanceResult> last_result;
         Simulation::PlayerPose observer;
         Detail::InventoryUi inventory;
+        std::vector<Simulation::Pickup> demo_pickups;
         ECS::EntityId player = ECS::null_entity;
     };
 
@@ -254,7 +255,8 @@ namespace SymoCraft::Application {
             Assembled(Detail::AssemblyStage::Registry);
             run->session = Simulation::SimulationSession::Create(*run->registry, *run->world,
                 {prepared.pose.position, prepared.pose.yaw, prepared.pose.pitch},
-                UsesInventory() ? Detail::ReadInventoryConfig() : Simulation::InventoryConfig{});
+                scenario ? Simulation::InventoryConfig{} : Detail::ReadInventoryConfig(),
+                scenario ? std::nullopt : std::optional{Simulation::DropSettings{!DemoMode()}});
             Assembled(Detail::AssemblyStage::Session);
             if (npc_config.IsDefined()) {
                 const auto& npcs = npc_config["npcs"];
@@ -536,8 +538,9 @@ namespace SymoCraft::Application {
                 state.run->last_result = state.run->session->Advance(delta, intent, state.pointers);
                 const auto& result = *state.run->last_result;
                 SYMOCRAFT_PROFILE_PLOT("physics.steps [per frame]", result.statistics.physical_steps);
-                if (state.npc_config.IsDefined() && !state.run->session->NpcDisplays().empty()) {
-                    state.run->session->CommitFrame(world, result);
+                if (result.requires_commit) state.run->session->CommitFrame(world, result);
+                else if (result.edit) world.TryEdit(*result.edit);
+                if (state.npc_config.IsDefined()) {
                     for (std::size_t i = 0; i < state.run->brains.size(); ++i) {
                         const auto transitions = state.run->brains[i]->DrainTransitions();
                         if (transitions.empty()) continue;
@@ -555,7 +558,7 @@ namespace SymoCraft::Application {
                             std::cout << "; resource=" << resource.resource_id << ':' << resource.quantity;
                         std::cout << '\n';
                     }
-                } else if (result.edit) world.TryEdit(*result.edit);
+                }
 
                 frame_statistics = result.statistics;
                 if (result.statistics.recovered) std::cout << "[runtime] returned player to safe spawn" << std::endl;
@@ -569,8 +572,13 @@ namespace SymoCraft::Application {
                              phase != Simulation::ActionPhase::Cancelled) ||
                             !snapshot.idling) finished = false;
                     }
-                    if (finished) {
-                        state.demo.Complete();
+                    const auto pickups = state.run->session->LastPickups();
+                    auto& history = state.run->demo_pickups;
+                    history.insert(history.end(), pickups.begin(), pickups.end());
+                    // The demo has no player edits. All piles belong to this round's jobs.
+                    const auto ground = state.run->session->Drops();
+                    const bool checked = std::all_of(ground.begin(),ground.end(),[](const auto& pile){ return pile.checked; });
+                    if (state.demo.FinishWhenSettled(finished, checked, result.statistics.rule_seconds)) {
                         state.run->session->Pause();
                         std::cout << "[demo] completed; round=" << state.demo.Round() << std::endl;
                     }
@@ -584,6 +592,8 @@ namespace SymoCraft::Application {
 
             [[maybe_unused]] const auto upload = state.renderer->Synchronize(world);
             SYMOCRAFT_PROFILE_PLOT("mesh.upload [bytes per frame]", upload.bytes);
+            const auto ground = state.run->session->Drops();
+            if (state.renderer->Modern()) state.renderer->SetDrops(ground);
             if (state.npc_config.IsDefined()) {
                 std::vector<Detail::CharacterInstance> characters;
                 const auto displays = state.run->session->NpcDisplays();
@@ -616,10 +626,19 @@ namespace SymoCraft::Application {
                         for (const auto& resource : display.resources)
                             resources += " " + resource.resource_id + " " + std::to_string(resource.quantity);
                         if (display.resources.empty()) resources += " NONE";
+                        for (const auto& pickup : state.run->demo_pickups)
+                            if (pickup.actor == display.entity)
+                                resources += "  PICKED " + pickup.item.id + " " + std::to_string(pickup.item.quantity);
                         if (action.failure != Simulation::ActionFailure::None)
                             resources += std::string(" - REASON: ") + Simulation::ActionFailureName(action.failure);
                         overlay.rows.push_back({std::move(resources), {}});
                     }
+                    std::string remaining = "GROUND";
+                    if (ground.empty()) remaining += " EMPTY";
+                    for (const auto& pile : ground)
+                        remaining += " " + pile.item.id + " " + std::to_string(pile.item.quantity) +
+                            (pile.grounded ? "" : " FALLING");
+                    overlay.rows.push_back({std::move(remaining), {}});
                     state.renderer->SetDemoOverlay(overlay);
                 }
             }
@@ -659,6 +678,8 @@ namespace SymoCraft::Application {
                 snapshot.session_paused = state.run->session->State() == Simulation::SessionState::Paused;
                 snapshot.statistics = frame_statistics; snapshot.player = result.pose;
                 snapshot.npcs = state.run->session->NpcDisplays();
+                snapshot.pickups = state.run->demo_pickups;
+                snapshot.ground = ground;
                 const auto& targets = state.npc_config["targets"];
                 for (std::size_t i = 0; i < targets.size(); ++i)
                     snapshot.target_blocks.push_back(world.QueryBlock(SceneCell(targets[i])).block.block_id);

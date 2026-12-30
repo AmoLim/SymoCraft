@@ -23,6 +23,8 @@ namespace SymoCraft::Application::Detail {
         Simulation::AdvanceStatistics statistics;
         Simulation::PlayerPose player;
         std::vector<Simulation::NpcDisplay> npcs;
+        std::vector<Simulation::Pickup> pickups;
+        std::vector<Simulation::ItemDrop> ground;
         std::vector<World::BlockId> target_blocks;
     };
     using DemoProbe = void (*)(void*, const DemoSnapshot&);

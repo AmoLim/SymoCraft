@@ -38,7 +38,7 @@ add_test(NAME app.scenario_and_reports COMMAND app_scenario_tests "${SYMOCRAFT_R
 set_tests_properties(app.scenario_and_reports PROPERTIES TIMEOUT 45)
 if(TARGET symocraft_application)
     symocraft_test_executable(inventory_ui_tests inventory_ui_tests.cpp symocraft_application
-        symocraft_simulation symocraft_platform)
+        symocraft_simulation symocraft_platform symocraft_document_io)
     target_include_directories(inventory_ui_tests PRIVATE "${SYMOCRAFT_REPOSITORY_ROOT}/game/app/src")
     add_test(NAME app.inventory_ui COMMAND inventory_ui_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
     set_tests_properties(app.inventory_ui PROPERTIES TIMEOUT 30)

@@ -5,6 +5,8 @@
 #include <optional>
 #include <cstdint>
 #include <string>
+#include <vector>
+#include <utility>
 
 namespace SymoCraft::World {
     using BlockId = uint16;
@@ -34,6 +36,7 @@ namespace SymoCraft::World {
         BlockDefinition& operator=(BlockDefinition&&) noexcept;
         std::optional<BlockDefinitionEntry> Find(BlockId id) const;
         std::optional<BlockId> FindId(std::string_view name) const;
+        std::vector<std::pair<std::string, BlockId>> Names() const;
         void ValidateTextureLayers(std::size_t layer_count) const;
     private:
         struct Storage;

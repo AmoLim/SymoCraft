@@ -35,6 +35,7 @@ namespace SymoCraft::World {
         if (found == storage_->rules.end() || found->first != id) return std::nullopt;
         return found->second;
     }
+    std::vector<std::pair<std::string, BlockId>> BlockDefinition::Names() const { return storage_->names; }
     std::optional<BlockId> BlockDefinition::FindId(std::string_view name) const
     {
         if (!storage_) return std::nullopt;

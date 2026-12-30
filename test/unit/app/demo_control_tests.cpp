@@ -6,6 +6,19 @@ using namespace SymoCraft::Application::Detail;
 namespace { void Require(bool condition) { if (!condition) throw std::runtime_error("Demo control contract failed"); } }
 int main() {
     try {
+        DemoControl wait;
+        wait.Toggle();
+        Require(!wait.FinishWhenSettled(false,true,5));
+        Require(!wait.FinishWhenSettled(true,false,2));
+        wait.Toggle();
+        Require(!wait.FinishWhenSettled(true,false,10));
+        wait.Toggle();
+        Require(!wait.FinishWhenSettled(true,false,0));
+        Require(wait.FinishWhenSettled(true,false,1));
+        wait.Restart();
+        wait.Toggle();
+        Require(!wait.FinishWhenSettled(true,false,.1f));
+        Require(wait.FinishWhenSettled(true,true,.1f));
         DemoControl control;
         Require(control.State() == DemoState::Ready && !control.Playing() && !control.Contest() && control.Round() == 1);
         control.Complete();

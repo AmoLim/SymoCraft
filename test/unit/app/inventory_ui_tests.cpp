@@ -2,6 +2,8 @@
 #include "inventory_ui.h"
 #include <symocraft/simulation/component.h>
 #include <fstream>
+#include <filesystem>
+#include <symocraft/foundation/document_io.h>
 #include <iostream>
 
 namespace {
@@ -11,7 +13,7 @@ namespace {
     void Require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
     PointerEvent Press(Key key) { return {0,0,0,InputKind::KeyPress,0,0,false,key}; }
     PointerEvent Button(InputKind kind, Box box) { return {0,0,0,kind,box.x+4,box.y+4}; }
-    void Test(World::VoxelWorld& world) {
+    void Test(World::VoxelWorld& world, InventoryConfig config) {
         ECS::Registry registry;
         registry.RegisterComponent<Transform>("Transform");
         registry.RegisterComponent<PhysicsStepOrder>("PhysicsStepOrder");
@@ -19,10 +21,28 @@ namespace {
         registry.RegisterComponent<Physics::HitBox>("HitBox");
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
-        InventoryConfig config;
-        config.items = {{"seed",1,1,8},{"fruit"}};
-        config.initial_player = {{"seed",6}};
-        auto session = SimulationSession::Create(registry,world,{},config);
+        config.initial_player = {{"stone",6}};
+        config.initial_bindings = {"stone"};
+        for (int x=-2;x<=1;++x) world.TryEdit({World::EditOperation::Set,{x,199,0},5});
+        auto session = SimulationSession::Create(registry,world,{{-1.f,200.9f,.5f},0,-35},config,DropSettings{});
+        const auto mine = [&] {
+            world.TryEdit({World::EditOperation::Set,{0,200,0},5});
+            AdvanceInput intent;
+            intent.remove = true;
+            const auto frame = session->Advance(.1,intent);
+            Require(frame.edit && frame.requires_commit,"No real player removal");
+            session->CommitFrame(world,frame);
+        };
+        const auto collect = [&] {
+            for (int i=0; i<10 && !session->Drops().empty(); ++i) {
+                AdvanceInput intent;
+                intent.allow_interaction = false;
+                const auto frame = session->Advance(.1,intent);
+                session->CommitFrame(world,frame);
+            }
+            Require(session->Drops().empty() && session->LastPickups().size()==1,"Pickup did not settle");
+        };
+        mine();
         const auto player = session->PlayerEntity();
         InventoryUi ui;
         InputFrame input;
@@ -41,9 +61,10 @@ namespace {
         Require(ui.View().open && redraw() && !redraw(),"Unchanged UI uploaded twice");
         const auto old = read();
         route({start});
-        const ItemAmount fruit{"fruit",1};
-        Require(session->TransferInventory(old.Version(),Transfer::Store,{&fruit,1})==InventoryError::None,
-                "Concurrent test setup failed");
+        collect();
+        Require(redraw() && ui.View().open && ui.View().inventory.stock.Count("stone")==7 &&
+                ui.View().inventory.player->bindings[0]=="stone" && old.stock.Count("stone")==6,
+                "Open inventory or bound hotbar missed pickup");
         const auto newer = read();
         route({drop});
         Require(read()==newer && ui.View().feedback==InventoryError::Stale,"A stale preview replaced its target");
@@ -68,6 +89,13 @@ namespace {
         route({half});
         Require(read().player->selected==0,"Fractional wheel survived focus loss");
         Require(route({Press(Key::Escape)}).close_window,"Second Escape ignored");
+        Require(session->TransferInventory(read().Version(),Transfer::Take,std::array{ItemAmount{"stone",7}})==InventoryError::None,
+                "Cannot exhaust hotbar item");
+        Require(read().player->bindings[0].empty(),"Empty item kept binding");
+        mine();
+        collect();
+        Require(redraw() && ui.View().inventory.stock.Count("stone")==1 &&
+                ui.View().inventory.player->bindings[0].empty(),"Pickup restored cleared binding");
     }
 }
 int main(int argc, char** argv) {
@@ -77,7 +105,8 @@ int main(int argc, char** argv) {
         const std::string text((std::istreambuf_iterator<char>(file)),{});
         const auto definition = SymoCraft::World::BlockDefinition::FromConfig(text);
         auto world = SymoCraft::World::VoxelWorld::Create(definition,{424242,2,false},nullptr,true);
-        Test(*world);
+        Test(*world,SymoCraft::Simulation::InventoryConfig::FromDocument(SymoCraft::Data::LoadYamlFile(
+            std::filesystem::path(argv[1]).parent_path() / "inventory.yaml")));
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

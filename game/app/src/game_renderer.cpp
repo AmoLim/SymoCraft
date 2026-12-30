@@ -34,6 +34,50 @@ using AppRendering::ToRendererAtlas;
 using AppRendering::ToRendererCamera;
 using AppRendering::WorldRenderCache;
 namespace {
+// The opaque vertex-color path already supports depth testing and retained
+// meshes. Only the transforms and active draw list change between frames.
+CharacterMeshData DropMesh(std::string_view id) {
+    CharacterMeshData mesh;
+    const auto box = [&](glm::vec3 center, glm::vec3 size, glm::vec3 tint) {
+        for (int axis=0; axis<3; ++axis) for (float sign : {-1.f,1.f}) {
+            glm::vec3 normal(0), u(0), v(0);
+            normal[axis] = sign;
+            u[(axis+1)%3] = sign;
+            v[(axis+2)%3] = 1;
+            const auto origin = center + normal*size*.5f;
+            u *= size*.5f;
+            v *= size*.5f;
+            const glm::vec3 corners[]{origin-u-v,origin+u-v,origin+u+v,origin-u+v};
+            for (int i : {0,1,2,0,2,3}) mesh.vertices.push_back({corners[i],normal,tint});
+        }
+    };
+    if (id=="oak_seed") {
+        box({0,-.04f,0},{.15f,.17f,.15f},{.92f,.48f,.09f});
+        box({0,.055f,0},{.18f,.06f,.18f},{.47f,.2f,.055f});
+        box({0,.14f,0},{.03f,.13f,.03f},{.46f,.78f,.06f});
+        box({.06f,.21f,0},{.14f,.06f,.09f},{.58f,.95f,.12f});
+        box({-.05f,.17f,0},{.11f,.055f,.08f},{.16f,.64f,.05f});
+    } else if (id=="wood") {
+        for (const auto offset : {glm::vec3(0,-.065f,-.062f),glm::vec3(0,-.065f,.062f),glm::vec3(0,.055f,0)}) {
+            box(offset,{.28f,.116f,.116f},{.45f,.16f,.04f});
+            box(offset,{.29f,.085f,.085f},{1.f,.64f,.23f});
+        }
+        box({0,-.004f,0},{.045f,.25f,.26f},{.93f,.69f,.34f});
+    } else {
+        static const std::map<std::string_view,glm::vec3> colors{
+            {"stone",{.51f,.58f,.68f}},{"cobblestone",{.3f,.33f,.37f}},{"sand",{.99f,.8f,.4f}},
+            {"dirt",{.43f,.2f,.08f}},{"grass_block",{.39f,.21f,.09f}},{"oak_leaves",{.08f,.41f,.11f}},
+            {"oak_log",{.36f,.15f,.045f}},{"oak_planks",{.78f,.47f,.19f}},{"birch_planks",{.94f,.81f,.54f}}
+        };
+        const auto it = colors.find(id);
+        const auto color = it==colors.end() ? glm::vec3(.88f,.35f,.16f) : it->second;
+        const auto lid = id=="grass_block" ? glm::vec3(.25f,.75f,.09f) :
+                         id=="oak_log" ? glm::vec3(.93f,.65f,.3f) : glm::min(color*1.22f,glm::vec3(1));
+        box({0,-.026f,0},{.248f,.198f,.248f},color);
+        box({0,.099f,0},{.248f,.052f,.248f},lid);
+    }
+    return mesh;
+}
 const char* PresentName(Rendering::PresentMode mode) {
     switch (mode) {
     case Rendering::PresentMode::Immediate: return "Immediate";
@@ -88,6 +132,8 @@ struct GameRenderer::Impl {
     struct CharacterModel { std::vector<CharacterPartResource> parts; };
     std::map<std::string, CharacterModel> character_models;
     std::vector<Rendering::CharacterDraw> characters;
+    std::map<std::string,Rendering::CharacterMeshHandle> drop_meshes;
+    std::vector<Rendering::CharacterDraw> drops;
     CharacterPoses poses;
     std::optional<DemoOverlayData> overlay;
     Rendering::CharacterMeshHandle inventory;
@@ -266,6 +312,19 @@ void GameRenderer::SetCharacterInstances(std::span<const CharacterInstance> inst
     state.characters.swap(candidate);
     state.poses = std::move(poses);
 }
+void GameRenderer::SetDrops(std::span<const Simulation::ItemDrop> piles) {
+    auto& state = *impl_;
+    if (!state.modern) return;
+    StopOnFailure guard{state.operations_allowed};
+    state.drops.clear();
+    state.drops.reserve(piles.size());
+    for (const auto& pile : piles) {
+        auto& handle = state.drop_meshes[pile.item.id];
+        if (handle.IsNull()) handle = state.modern->CreateCharacterMesh(DropMesh(pile.item.id));
+        const auto model = glm::translate(glm::mat4(1),pile.position);
+        state.drops.push_back({handle,glm::rotate(model,.52f,glm::vec3(0,1,0))});
+    }
+}
 void GameRenderer::SetDemoOverlay(const DemoOverlayData& overlay) {
     ValidateDemoOverlay(overlay);
     auto& state = *impl_;
@@ -304,6 +363,7 @@ void GameRenderer::ClearDemoOverlay() { impl_->overlay.reset(); }
 void GameRenderer::ReleaseWorld(std::uint64_t identity) {
     if (Modern()) {
         impl_->draws.clear();
+        impl_->drops.clear();
         impl_->cache->ReleaseWorld(identity);
     }
 }
@@ -350,6 +410,7 @@ GameFrame GameRenderer::Render(std::uint64_t frame_id, const Simulation::PlayerV
         frame.eye_sky_brightness = eye_sky_brightness;
         frame.draws = state.draws;
         auto characters = state.characters;
+        characters.insert(characters.end(),state.drops.begin(),state.drops.end());
         if (state.overlay && !state.extent.IsSuspended()) {
             const float width = static_cast<float>(state.extent.width);
             const float height = static_cast<float>(state.extent.height);
@@ -458,6 +519,9 @@ ShutdownReport GameRenderer::Shutdown() {
                 for (const auto& [model, resource] : state.character_models)
                     for (const auto& part : resource.parts) state.modern->DestroyCharacterMesh(part.mesh);
                 state.character_models.clear();
+                state.drops.clear();
+                for (const auto& [id,handle] : state.drop_meshes) state.modern->DestroyCharacterMesh(handle);
+                state.drop_meshes.clear();
                 if (!state.inventory.IsNull()) state.modern->DestroyCharacterMesh(state.inventory);
                 for (const auto& [glyph,handle] : state.glyphs) state.modern->DestroyCharacterMesh(handle);
                 state.glyphs.clear();

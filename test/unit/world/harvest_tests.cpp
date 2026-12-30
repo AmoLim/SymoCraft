@@ -1,5 +1,6 @@
 #include "world_test_access.h"
 #include <cstdlib>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -80,6 +81,81 @@ int main(int argc, char** argv) {
         Throws<std::overflow_error>([&] { world->TryHarvestRemove(exhausted); });
         Require(world->IsHarvestTargetValid(exhausted) && chunk.content_revision == old_revision,
                 "Single-cell revision exhaustion partially committed");
+        const BlockCoord log{15,210,0}, leaf{16,212,0}, replacement{15,212,1}, adjacent{17,212,0};
+        const std::array cells{log, leaf, replacement};
+        auto set = [&](BlockCoord p, BlockId id) { world->TryEdit({EditOperation::Set,p,id}); };
+        set(log,6); set(leaf,7); set(replacement,7); set(adjacent,7);
+        world->RegisterTree(log,cells);
+        Throws<std::invalid_argument>([&]{ world->RegisterTree(log,cells); });
+        auto root = world->CaptureTarget(log).value();
+        const auto stale = world->PlanRemoval(root);
+        set(replacement,1); set(replacement,7);
+        Require(!world->TryRemove(stale).Accepted(), "Replaced original leaf accepted");
+        const auto plan = world->PlanRemoval(root);
+        Require(plan.size()==2 && plan[1].target.position==leaf, "Foreign or replaced leaf included");
+        auto& neighbor = WorldTestAccess::Chunk(*world,{1,0});
+        const auto before = chunk.content_revision, other_mesh = neighbor.mesh_input_revision;
+        neighbor.mesh_input_revision = std::numeric_limits<Revision>::max()-1;
+        Throws<std::overflow_error>([&]{world->TryRemove(plan);});
+        neighbor.mesh_input_revision = other_mesh;
+        fail_allocation = true;
+        Throws<std::bad_alloc>([&]{world->TryRemove(plan);});
+        fail_allocation = false;
+        Require(world->PlanRemoval(root)==plan && chunk.content_revision==before,"Partial tree change");
+        Require(world->TryRemove(plan).status==EditStatus::Changed && neighbor.mesh_input_revision==other_mesh+2 &&
+                chunk.content_revision==before+1 && world->QueryBlock(leaf).block.block_id==1 &&
+                world->QueryBlock(adjacent).block.block_id==7 && world->QueryBlock(replacement).block.block_id==7,
+                "Wrong cross-chunk tree change");
+
+        const std::array crown{log,leaf,replacement,adjacent};
+        std::array<unsigned,3> selected{};
+        unsigned pairs=0;
+        for(int round=0;round<600;++round) {
+            for(const auto p:crown) set(p,p==log ? BlockId{6}:BlockId{7});
+            world->RegisterTree(log,crown);
+            const auto all=world->PlanRemoval(world->CaptureTarget(log).value());
+            unsigned count=0;
+            for(unsigned i=1;i<4;++i) {
+                const auto single=world->PlanRemoval(all[i].target);
+                Require(single.size()==1 && single.front()==all[i],"Redrew seed");
+                selected[i-1]+=all[i].seed;
+                count+=all[i].seed;
+                if(i==1) world->TryRemove(single);
+            }
+            Require(count==1 || count==2,"Wrong seed count");
+            pairs+=count==2;
+            const auto rest=world->PlanRemoval(all.front().target);
+            Require(rest.size()==3 && rest[1]==all[2] && rest[2]==all[3],"Split crown changed");
+            world->TryRemove(rest);
+        }
+        Require(pairs>240 && pairs<360,"Biased count");
+        for(auto n:selected) Require(n>240 && n<360,"Biased leaf choice");
+        set(log,6); world->RegisterTree(log,std::array{log});
+        Require(!world->PlanRemoval(*world->CaptureTarget(log)).front().seed,"Bare trunk seed");
+        world->TryEdit({EditOperation::Remove,log});
+        set(log,6);set(leaf,7);world->RegisterTree(log,std::array{log,leaf});
+        Require(world->PlanRemoval(*world->CaptureTarget(leaf)).front().seed,"Single remaining leaf");
+        const Generation::Settings forest{424242,4,true};
+        auto natural=VoxelWorld::Create(definition,forest,nullptr,true);
+        auto original=VoxelWorld::Create(definition,forest);
+        auto repeat=VoxelWorld::Create(definition,forest,nullptr,true);
+        Require(natural->Digest()==original->Digest() && natural->FindSpawn()==original->FindSpawn(),
+                "Tree tracking changed terrain or spawn");
+        unsigned logs=0,leaves=0;
+        for(int x=-64;x<80;++x) for(int z=-64;z<80;++z) for(int y=86;y<160;++y) {
+            const BlockCoord p{x,y,z};
+            if(natural->QueryBlock(p).block.block_id!=6) continue;
+            auto a=natural->PlanRemoval(*natural->CaptureTarget(p));
+            auto b=repeat->PlanRemoval(*repeat->CaptureTarget(p));
+            Require(a.size()==b.size(),"Natural membership not reproducible");
+            for(size_t i=0;i<a.size();++i)
+                Require(a[i].target.position==b[i].target.position && a[i].seed==b[i].seed,
+                        "Natural seed selection changed");
+            ++logs;
+            leaves+=static_cast<unsigned>(a.size()-1);
+            natural->TryRemove(a); repeat->TryRemove(b);
+        }
+        Require(logs && leaves,"Missing natural trees");
         std::cout << "Harvest rules, target identity, ABA, no-op and failure atomicity passed\n";
         return 0;
     } catch (const std::exception& error) {

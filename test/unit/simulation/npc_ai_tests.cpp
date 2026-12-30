@@ -1,3 +1,4 @@
+#include <symocraft/foundation/document_io.h>
 #include <symocraft/simulation/npc_ai.h>
 #include <symocraft/simulation/session.h>
 #include <symocraft/simulation/component.h>
@@ -204,7 +205,8 @@ namespace {
         registry.RegisterComponent<Physics::HitBox>("HitBox");
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
-        auto session = SimulationSession::Create(registry, *world, {{-2.5f, 200.9f, .5f}, 0, -20});
+        auto session = SimulationSession::Create(registry, *world, {{-2.5f, 200.9f, .5f}, 0, -20},
+            InventoryConfig::FromDocument(Data::LoadYamlFile(root / "configs/inventory.yaml")), DropSettings{});
         NpcConfig config;
         config.position = {-.5f, 200.9f, .5f};
         const auto first = session->AddNpc(config);
