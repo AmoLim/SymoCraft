@@ -3,6 +3,7 @@
 #include <symocraft/foundation/math.h>
 #include <symocraft/simulation/player.h>
 #include <symocraft/simulation/npc.h>
+#include <symocraft/simulation/inventory.h>
 #include <symocraft/world/world.h>
 #include <cstdint>
 #include <memory>
@@ -66,7 +67,7 @@ namespace SymoCraft::Simulation {
     class SimulationSession final {
     public:
         static std::unique_ptr<SimulationSession> Create(ECS::Registry& registry,
-            const World::VoxelWorld& world, PlayerPose initial = {});
+            const World::VoxelWorld& world, PlayerPose initial = {}, InventoryConfig inventory = {});
         ~SimulationSession();
         SimulationSession(const SimulationSession&) = delete;
         SimulationSession& operator=(const SimulationSession&) = delete;
@@ -76,7 +77,16 @@ namespace SymoCraft::Simulation {
         void Resume();
         SessionState State() const noexcept;
         PlayerView View() const;
-        ECS::EntityId AddNpc(const NpcConfig& config);
+        ECS::EntityId PlayerEntity() const noexcept;
+        const InventoryConfig& InventoryRules() const noexcept;
+        InventoryVersion VersionOf(ECS::EntityId actor) const;
+        InventorySnapshot InspectInventory(ECS::EntityId actor) const;
+        std::uint64_t ItemCount(ECS::EntityId actor, std::string_view id) const;
+        std::uint64_t ItemCapacity(ECS::EntityId actor, std::string_view id) const;
+        InventoryError PreviewInventory(InventoryVersion version, const InventoryEdit& edit) const;
+        InventoryError EditInventory(InventoryVersion version, const InventoryEdit& edit);
+        InventoryError TransferInventory(InventoryVersion version, Transfer direction, std::span<const ItemAmount> batch);
+        ECS::EntityId AddNpc(const NpcConfig& config, std::span<const ItemAmount> initial = {});
         void RemoveNpc(ECS::EntityId entity);
         ActionId StartHarvest(ECS::EntityId entity, World::BlockCoord target);
         void CancelAction(ECS::EntityId entity, ActionId action);

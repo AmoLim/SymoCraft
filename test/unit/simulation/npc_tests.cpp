@@ -109,6 +109,7 @@ namespace {
             else { first=f.Add(1); second=f.Add(2); }
             f.session->StartHarvest(second,{0,200,0});
             f.session->StartHarvest(first,{0,200,0});
+            const auto inventory = f.session->InspectInventory(first);
             const auto frame=f.Ready(first);
             f.session->CommitFrame(*f.world,frame);
             const auto winner=f.session->InspectNpc(first);
@@ -119,6 +120,8 @@ namespace {
             Throws<Rejected>([&] { f.session->CommitFrame(*f.world,frame); });
             for (unsigned i=0;i<4;++i) f.Step();
             Require(f.session->InspectNpc(first).resources[0].quantity==2, "Repeated advance credited a terminal action");
+            Require(f.session->InspectInventory(first)==inventory && f.session->InspectInventory(second).stock.totals.empty(),
+                    "Harvest also credited inventory");
         }
     }
     void TargetReplacementAndRemoval(const World::BlockDefinition& definition) {
