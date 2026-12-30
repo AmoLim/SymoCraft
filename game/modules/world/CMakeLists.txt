@@ -2,6 +2,7 @@ add_library(symocraft_world STATIC
     src/block.cpp
     src/chunk.cpp
     src/world.cpp
+    src/removal.cpp
     src/chunk_mesher.cpp
     src/generation.cpp
     src/test_scene.cpp

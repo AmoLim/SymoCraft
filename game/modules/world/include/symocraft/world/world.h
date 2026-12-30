@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
+#include <span>
 
 namespace SymoCraft {
     inline constexpr uint16 k_chunk_length = 16, k_chunk_width = 16, k_chunk_height = 256;
@@ -28,7 +30,14 @@ namespace SymoCraft::World {
         BlockCoord position;
         Revision revision;
         BlockId block_id;
+        bool operator==(const HarvestTarget&) const = default;
     };
+    struct RemovalCell {
+        HarvestTarget target;
+        bool seed{};
+        bool operator==(const RemovalCell&) const = default;
+    };
+    using RemovalPlan = std::vector<RemovalCell>;
     struct EditResult {
         EditStatus status;
         EditRejection rejection = EditRejection::None;
@@ -58,8 +67,14 @@ namespace SymoCraft::World {
         VoxelWorld& operator=(VoxelWorld&&) = delete;
         BlockQueryResult QueryBlock(BlockCoord position) const noexcept;
         std::optional<BlockDefinitionEntry> DescribeBlock(BlockId id) const;
+        bool TracksTargets() const noexcept;
+        std::vector<std::pair<std::string, BlockId>> BlockNames() const;
         std::optional<BlockId> FindBlockId(std::string_view name) const;
         EditResult TryEdit(EditRequest request);
+        std::optional<HarvestTarget> CaptureTarget(BlockCoord position) const;
+        RemovalPlan PlanRemoval(const HarvestTarget& target) const;
+        EditResult TryRemove(const RemovalPlan& plan);
+        void RegisterTree(BlockCoord root, std::span<const BlockCoord> cells);
         std::optional<HarvestTarget> CaptureHarvestTarget(BlockCoord position) const;
         bool IsHarvestTargetValid(const HarvestTarget& target) const noexcept;
         EditResult TryHarvestRemove(const HarvestTarget& target);

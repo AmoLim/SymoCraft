@@ -134,6 +134,7 @@ namespace SymoCraft::World {
         }
         const auto vegetation_start = std::chrono::steady_clock::now();
         // All terrain is complete before any cross-chunk vegetation write, in ascending x,z order.
+        std::map<Cell, BlockCoord> last_writer;
         if (settings.vegetation)
             for (const auto& owner : chunks) {
                 const auto& chunk = *owner;
@@ -148,27 +149,41 @@ namespace SymoCraft::World {
                         const uint16 trunk_top = static_cast<uint16>((random() % 3) + 3);
                         const uint16 ring_top = trunk_top + 1, ring_bottom = trunk_top - 2;
                         if (y + 1 + ring_top >= 256) continue;
-                        for (int t = 0; t <= trunk_top; ++t) WriteGenerated({x + wx, t + y, z + wz}, 6);
+                        const BlockCoord root{x + wx, y, z + wz};
+                        const auto write = [&](BlockCoord pos, BlockId id) {
+                            WriteGenerated(pos, id);
+                            if (track_harvest_targets) last_writer.insert_or_assign(Key(pos), root);
+                        };
+                        for (int t = 0; t <= trunk_top; ++t) write({x + wx, t + y, z + wz}, 6);
                         int leaf_y = ring_bottom + y;
                         for (int ring = 0; ring < 2; ++ring, ++leaf_y)
                             for (int lx = x - 2; lx <= x + 2; ++lx)
                                 for (int lz = z - 2; lz <= z + 2; ++lz) {
                                     if ((lx == x-2 || lx == x+2) && (lz == z-2 || lz == z+2) && random() % 5 < 2) continue;
-                                    WriteGenerated({lx + wx, leaf_y, lz + wz}, 7);
+                                    write({lx + wx, leaf_y, lz + wz}, 7);
                                 }
                         for (int lx = x-1; lx <= x+1; ++lx)
                             for (int lz = z-1; lz <= z+1; ++lz) {
                                 if ((lx == x-1 || lx == x+1) && (lz == z-1 || lz == z+1) && random() % 6 < 1) continue;
-                                WriteGenerated({lx + wx, leaf_y, lz + wz}, 7);
+                                write({lx + wx, leaf_y, lz + wz}, 7);
                             }
                         ++leaf_y;
                         for (int lx = x-1; lx <= x+1; ++lx)
                             for (int lz = z-1; lz <= z+1; ++lz) {
                                 if ((lx == x-1 || lx == x+1) && (lz == z-1 || lz == z+1)) continue;
-                                WriteGenerated({lx + wx, leaf_y, lz + wz}, 7);
+                                write({lx + wx, leaf_y, lz + wz}, 7);
                             }
                     }
             }
+        std::map<Cell, std::vector<BlockCoord>> trees;
+        for (const auto& [cell, root] : last_writer) {
+            const auto [x,y,z] = cell;
+            trees[Key(root)].emplace_back(x,y,z);
+        }
+        for (const auto& [root, cells] : trees) {
+            const auto [x,y,z] = root;
+            Register({x,y,z}, cells);
+        }
         if (timings) {
             timings->terrain_ms = std::chrono::duration<double,std::milli>(vegetation_start - terrain_start).count();
             timings->vegetation_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now() - vegetation_start).count();

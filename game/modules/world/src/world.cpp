@@ -72,6 +72,8 @@ namespace SymoCraft::World {
         const auto block = impl_->Read(position);
         return {block.block_id == 0 ? BlockQueryStatus::OutsideWorld : BlockQueryStatus::Found, block};
     }
+    bool VoxelWorld::TracksTargets() const noexcept { return impl_->track_harvest_targets; }
+    std::vector<std::pair<std::string, BlockId>> VoxelWorld::BlockNames() const { return impl_->definition.Names(); }
     std::optional<BlockDefinitionEntry> VoxelWorld::DescribeBlock(BlockId id) const { return impl_->definition.Find(id); }
     std::optional<BlockId> VoxelWorld::FindBlockId(std::string_view name) const { return impl_->definition.FindId(name); }
     void VoxelWorld::ValidateTextureLayers(std::size_t count) const { impl_->definition.ValidateTextureLayers(count); }
@@ -84,6 +86,13 @@ namespace SymoCraft::World {
         if (query.status != BlockQueryStatus::Found) return std::nullopt;
         const auto rule = DescribeBlock(query.block.block_id);
         if (!rule || !rule->harvest) return std::nullopt;
+        return CaptureTarget(position);
+    }
+    std::optional<HarvestTarget> VoxelWorld::CaptureTarget(BlockCoord position) const
+    {
+        if (!impl_->track_harvest_targets) throw std::logic_error("Target tracking is disabled");
+        const auto query = QueryBlock(position);
+        if (query.status != BlockQueryStatus::Found || query.block.block_id == 1) return std::nullopt;
         const auto found = impl_->cell_revisions.find({position.x, position.y, position.z});
         const auto revision = found == impl_->cell_revisions.end() ? Revision{1} : found->second;
         return HarvestTarget{impl_->identity, position, revision, query.block.block_id};
@@ -102,7 +111,7 @@ namespace SymoCraft::World {
         if (!IsHarvestTargetValid(target)) return {EditStatus::Rejected, EditRejection::StaleTarget};
         const auto rule = DescribeBlock(target.block_id);
         if (!rule || !rule->harvest) return {EditStatus::Rejected, EditRejection::StaleTarget};
-        return TryEdit({EditOperation::Remove, target.position});
+        return TryRemove(PlanRemoval(target));
     }
     EditResult VoxelWorld::TryEdit(EditRequest request)
     {
@@ -150,6 +159,7 @@ namespace SymoCraft::World {
             auto [entry, inserted] = impl_->cell_revisions.try_emplace(key, Revision{1});
             ++entry->second;
         }
+        impl_->Detach(position, current.block_id);
         current = candidate;
         ++chunk->content_revision;
         for (std::size_t i = 0; i < count; ++i) ++affected[i]->mesh_input_revision;
