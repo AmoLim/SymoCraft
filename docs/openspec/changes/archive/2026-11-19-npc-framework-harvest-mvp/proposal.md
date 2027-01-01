@@ -7,7 +7,7 @@ tags:
 
 ## Why
 
-沿用[下一玩法阶段范围](../../../../scope/project-scope.md#下一玩法阶段npc-与村落演化)，先建立可复用的 NPC 能力与策划行为编排基础，而不是一次实现完整村庄演化或全部职业。当前 [simulation](../../../specs/simulation/spec.md) 已有独立 CPU 会话与角色物理，[world](../../../specs/world/spec.md) 已有受控编辑，[renderer](../../../specs/renderer/spec.md) 已有中立绘制接口；这些基础不等于 NPC、耗时采集或角色资产管线已经实现。
+沿用[下一玩法阶段范围](https://github.com/AmoLim/SymoCraft/blob/7738ac840bd0dabc54257d3e0cb2f2595a46dead/docs/scope/project-scope.md#下一玩法阶段npc-与村落演化)，先建立可复用的 NPC 能力与策划行为编排基础，而不是一次实现完整村庄演化或全部职业。当前 [simulation](../../../specs/simulation/spec.md) 已有独立 CPU 会话与角色物理，[world](../../../specs/world/spec.md) 已有受控编辑，[renderer](../../../specs/renderer/spec.md) 已有中立绘制接口；这些基础不等于 NPC、耗时采集或角色资产管线已经实现。
 
 2026-10-20 起，用户选择 B「耗时采集」作为首个 MVP，随后逐项确认下列范围。2026-10-25 将当时已确认的内容汇入本页。2026-11-08 更新前置状态，按用户确认的 [S1 与 F1](decisions.md) 定稿增量规格。
 
@@ -103,8 +103,8 @@ Blender 制作 micro-voxel 外观并导出 GLB，游戏以 cgltf 解析，校验
 
 T5 与 M3 已整体验收，T5 主规格已同步并归档，生产交付及必要构建和测试配套已同步主工作区，见 [T5 验收与同步记录](../2026-10-25-m3-t5-ecs-memory/verification.md#2026-10-25-t5生产交付同步主工作区)。NPC 刚体装配沿用 T5 的[显式物理步进顺序](../2026-10-25-m3-t5-ecs-memory/design.md#物理步进顺序)。[physics-core](../../../specs/physics-core/spec.md) 规定的正式迁移已于 2026-11-16 [独立验收](../2026-11-16-promote-physics-module/verification.md)，当前分支已取得迁移源码；NPC 复用此前置成立，历史验收范围保持原义。
 
-[RenderDoc/Tracy 已于 2026-11-07 整体验收并同步主规格](../../integrate-renderdoc-tracy/verification.md#2026-11-07-整体验收通过与主规格同步)。[现行范围](../../../../scope/project-scope.md#下一玩法阶段npc-与村落演化)将 Y9000P 中端与 GTX 1650 低端整机性能验证安排在现代性能工具接入后，已解除两机采样作为玩法实施前硬门槛的旧约束；两档验证与用户结论仍待安排。[旧 benchmark 产品和性能导出已退役](../../../specs/development-profiling/spec.md)，保留独立 `static/walk/edit` 场景。[Fix1 已取消归档](../2026-11-03-m3-t2-publication-fix1/verification.md#2026-11-03-因能力退役取消计划并归档)，历史故障和未完成项沿原记录。NPC 实施仍需设计、依赖就绪及单独授权。
+[RenderDoc/Tracy 已于 2026-11-07 整体验收并同步主规格](../2026-12-28-integrate-renderdoc-tracy/verification.md#2026-11-07-整体验收通过与主规格同步)。[现行范围](https://github.com/AmoLim/SymoCraft/blob/7738ac840bd0dabc54257d3e0cb2f2595a46dead/docs/scope/project-scope.md#下一玩法阶段npc-与村落演化)将 Y9000P 中端与 GTX 1650 低端整机性能验证安排在现代性能工具接入后，已解除两机采样作为玩法实施前硬门槛的旧约束；两档验证与用户结论仍待安排。[旧 benchmark 产品和性能导出已退役](../../../specs/development-profiling/spec.md)，保留独立 `static/walk/edit` 场景。[Fix1 已取消归档](../2026-11-03-m3-t2-publication-fix1/verification.md#2026-11-03-因能力退役取消计划并归档)，历史故障和未完成项沿原记录。NPC 实施仍需设计、依赖就绪及单独授权。
 
 接口、提交和资源机制见 [设计](design.md)。依赖精确身份、配置取值、运行预算与交付资产的输入上限随实现候选核验。
 
-本次修订复用上述能力路径：新增演示控制、可见反馈及刚性分件动作行为，修改原静态角色交接范围，采集规则和现有性能工作负载保持原契约。[RenderDoc/Tracy 计划](../../integrate-renderdoc-tracy/proposal.md)的工具接入不承担此演示面板；本次不恢复性能导出或扩展性能观测产品。文档更新本身不授权代码实施、主规格同步或归档。
+本次修订复用上述能力路径：新增演示控制、可见反馈及刚性分件动作行为，修改原静态角色交接范围，采集规则和现有性能工作负载保持原契约。[RenderDoc/Tracy 计划](../2026-12-28-integrate-renderdoc-tracy/proposal.md)的工具接入不承担此演示面板；本次不恢复性能导出或扩展性能观测产品。文档更新本身不授权代码实施、主规格同步或归档。

@@ -13,7 +13,7 @@ tags:
 
 ### 交付与身份
 
-- 固定官方 Tracy v0.14.1、commit `30997d5ca6bb632cc10807a1da8a6d3de0aeeb3c`；vendor 中保留的 92 个文件与该 commit ZIP 对应成员逐字节一致，源包 SHA256 与原始许可见 [来源记录](../../../../cmake/licenses/SOURCES.txt)。未修改上游源码，未安装或运行 Viewer/RenderDoc。
+- 固定官方 Tracy v0.14.1、commit `30997d5ca6bb632cc10807a1da8a6d3de0aeeb3c`；vendor 中保留的 92 个文件与该 commit ZIP 对应成员逐字节一致，源包 SHA256 与原始许可见 [来源记录](../../../../../cmake/licenses/SOURCES.txt)。未修改上游源码，未安装或运行 Viewer/RenderDoc。
 - 已提供四个薄宏、唯一静态 client、默认关闭开关、Release+PDB preset、私有消费者接线和边界检查。生产 CPU 区域、实际帧边界及 GPU 注释尚未接入；宏测试不证明生产轨迹存在。
 - YAML 编解码迁至 foundation 所属独立 `symocraft_document_io`，实现相对旧 Git blob 仅改变包含路径，基础 foundation 与独立 physics 不反向依赖它。11 个包含消费者完成迁移。先完成新适配定向验证，再按用户对准确清单的确认删除原 telemetry `include/symocraft/telemetry/document_io.h` 和 `src/document_io.cpp`；没有删除其他旧链文件。
 - 新检出中的 EnTT LICENSE 曾被换行转换，导致既有哈希检查拒绝配置。经用户单独确认，恢复为 Git 原始字节，并仅为该许可证及 Tracy 原始文件增加 `-text` 保护；未放宽身份校验、全库规范化换行或改全局 Git 配置。
@@ -243,7 +243,7 @@ verify-d3d12-candidate.py 保留包清单/字节/规范路径及 reparse 拒绝�
 
 2026-11-03 范围更新：下列构建/测试与操作保持原候选身份。用户要求追加退役 Files::Publish 后再验收 N1，原 N1 结论请求暂缓；新增3份准确清单及当前状态见本页末节，不从旧候选结果推定新候选验收。
 
-交付范围为S3/S4及共享退役接线：非性能YAML由foundation所属独立symocraft_document_io唯一编译；基础foundation/独立physics不反向链接YAML或Tracy。Tracy固定0.14.1官方源码、唯一STATIC client及四个薄宏，默认OFF、关闭不求值；profiling保Release优化/匹配PDB，CPU-only局部关闭client/注释，旧benchmark开启缓存明确拒绝。实现入口：[foundation构建](../../../../game/modules/foundation/CMakeLists.txt)、[profiling构建](../../../../game/modules/profiling/CMakeLists.txt)、[宏头](../../../../game/modules/profiling/include/symocraft/profiling/profiling.h)、[presets](../../../../CMakePresets.json)、[来源许可](../../../../cmake/licenses/SOURCES.txt)。
+交付范围为S3/S4及共享退役接线：非性能YAML由foundation所属独立symocraft_document_io唯一编译；基础foundation/独立physics不反向链接YAML或Tracy。Tracy固定0.14.1官方源码、唯一STATIC client及四个薄宏，默认OFF、关闭不求值；profiling保Release优化/匹配PDB，CPU-only局部关闭client/注释，旧benchmark开启缓存明确拒绝。实现入口：[foundation构建](../../../../../game/modules/foundation/CMakeLists.txt)、[profiling构建](../../../../../game/modules/profiling/CMakeLists.txt)、[宏头](../../../../../game/modules/profiling/include/symocraft/profiling/profiling.h)、[presets](../../../../../CMakePresets.json)、[来源许可](../../../../../cmake/licenses/SOURCES.txt)。
 
 最终普通构建使用新n9目录、MSVC14.51.36231/SDK10.0.28000.0，Tracy/marker OFF；D3D12、Vulkan、dual的Debug/Release六组合均完整构建成功，并在GL局部迁移后刷新构建。实际CTest结果如下，不称全绿：
 
@@ -291,7 +291,7 @@ CPU-only新目录即使请求Tracy/marker ON，实际图仍不含client/SDL/plat
 
 交付为S2、S5业务CPU部分、S7应用/telemetry部分：直接static/walk/edit有界场景，无输出目录或工具前提；walk→spawn、static/edit→four-chunk及45度初态，保原实际时间/0.25秒编辑与反向恢复；隔离玩法输入，窗口局部Esc/关闭取消，尺寸失效具名失败。Application不再拥有性能Session或导出，保持0/64/2/3分类及有界幂等清理。DebugSnapshot仅FPS/间隔/实际物理TPS/坐标/后端，自有值、常量存储，无新HUD/面板。
 
-实现入口：[参数](../../../../game/app/src/startup_options.cpp)、[Application](../../../../game/app/src/application.cpp)、[快照](../../../../game/modules/telemetry/include/symocraft/telemetry/debug_snapshot.h)。依据包含前述参数/初态/隔离原生18项、正反编辑与50万次快照观测、应用装配/清理，以及本次最终Tracy开启态参数/场景/SimulationSession/快照4/4；关闭态CPU-only对应项亦通过。最终安装包D3D12/Vulkan各完成capture连接→断开→重连→断开，真实CPU区域/plots可读，游戏正常完成退出；另各执行无Viewer运行正常退出。支持环境未启用TRACY_NO_EXIT覆盖；不将合成事件或自动结果写成人工玩法验收。
+实现入口：[参数](../../../../../game/app/src/startup_options.cpp)、[Application](../../../../../game/app/src/application.cpp)、[快照](../../../../../game/modules/telemetry/include/symocraft/telemetry/debug_snapshot.h)。依据包含前述参数/初态/隔离原生18项、正反编辑与50万次快照观测、应用装配/清理，以及本次最终Tracy开启态参数/场景/SimulationSession/快照4/4；关闭态CPU-only对应项亦通过。最终安装包D3D12/Vulkan各完成capture连接→断开→重连→断开，真实CPU区域/plots可读，游戏正常完成退出；另各执行无Viewer运行正常退出。支持环境未启用TRACY_NO_EXIT覆盖；不将合成事件或自动结果写成人工玩法验收。
 
 ##### N2 用户检查操作
 
@@ -324,7 +324,7 @@ CPU-only新目录即使请求Tracy/marker ON，实际图仍不含client/SDL/plat
 
 当前检查还包括同一生产库的26项完整原生批：GL回读/普通循环、双后端drawing/world-window及应用生命周期、D3D12四种故障与在途寿命、Vulkan十三种寿命/故障，全部exit0；迁移后的报告校验器通过。最终刷新后D3D12 drawing/GL再次通过，world-window曾在恢复后失去前台焦点而失败；保留该失败，经桌面工具聚焦自有窗口后独立有界复查，报告成功且父进程保存exit0，完整像素恢复/输入断言未放宽。Vulkan六种能力/WSI分支也以最终构建全部通过。shader/image故障要求实际GL初始化，坏配置按CPU预检早于窗口拒绝；纠正旧脚本前提后3/3真实检查通过，共享脚本38/38、developer19/19。没有用删除有效测试使结果变绿。
 
-操作与复核入口：[工具说明](../../../../scripts/README.md#profiling-build)、[renderer](../../specs/renderer/spec.md)、[应用生命周期](../../specs/application-lifecycle/spec.md)。原始工具轨迹、回放图片和临时检查只存out工作存储，本记录不新增附件链。尚未获得N1/N2/N3人工验收，也未补填人工框、恢复长测/其他机器采样或执行整体验收、行为规格同步与归档；三份主规格只修复已删除源码/架构的导航目标，未同步本change的行为增量。
+操作与复核入口：[工具说明](../../../../../scripts/README.md#profiling-build)、[renderer](../../../specs/renderer/spec.md)、[应用生命周期](../../../specs/application-lifecycle/spec.md)。原始工具轨迹、回放图片和临时检查只存out工作存储，本记录不新增附件链。尚未获得N1/N2/N3人工验收，也未补填人工框、恢复长测/其他机器采样或执行整体验收、行为规格同步与归档；三份主规格只修复已删除源码/架构的导航目标，未同步本change的行为增量。
 
 ##### N3 用户检查操作
 
@@ -337,7 +337,7 @@ N2取得明确结论后交接本节点。沿用N2/N3共享的人工时限；可�
 
 在Event Browser选择world中的实际draw，检查Texture Viewer的atlas及适用层、Mesh Viewer的真实网格和颜色输出，确认对应场景没有明显缺几何、错材质或翻转。static/edit捕获有selection事件，walk本次视线未选中方块，缺少selection不是伪造空工作组的理由；world和resolve.msaa及持久mesh/atlas/present资源名应可定位。两API必须分别回放，不能以文件存在或另一API代替。
 
-关闭当前捕获即可结束本次只读复查，不需要全局注入、改loader注册或重新构建。新捕获的启动参数、工作目录和可选Vulkan子进程层路径见[工具操作](../../../../scripts/README.md#profiling-build)。未完成、异常和时限到达均如实反馈；明确给出N3通过并保留问题，或列出修正/补证项。工具画面观察不构成逐像素容差、正式性能预算或整体用户批准。
+关闭当前捕获即可结束本次只读复查，不需要全局注入、改loader注册或重新构建。新捕获的启动参数、工作目录和可选Vulkan子进程层路径见[工具操作](../../../../../scripts/README.md#profiling-build)。未完成、异常和时限到达均如实反馈；明确给出N3通过并保留问题，或列出修正/补证项。工具画面观察不构成逐像素容差、正式性能预算或整体用户批准。
 
 ### 主工作区文档审阅位置
 
@@ -385,7 +385,7 @@ N2/N3只补齐现有交付的用户检查入口，共享此前人工上限，不
 
 ### 本轮明确授权与实施
 
-随后用户分别明确选择“确认，取消计划并归档，不合并规格”和“允许按准确3份清单删除并继续验证”。已通过项目入口将 Fix1 归档至 [2026-11-03-m3-t2-publication-fix1](../archive/2026-11-03-m3-t2-publication-fix1/verification.md#2026-11-03-因能力退役取消计划并归档)，`specsUpdated=false`；任务仍1/15，14项未完成未勾选。移动时6份原文件大小/SHA256一致；之后仅修正该归档的导航、追加取消状态及更新当前入链，原任务/命令/结果含义不变，旧冻结归档未改。
+随后用户分别明确选择“确认，取消计划并归档，不合并规格”和“允许按准确3份清单删除并继续验证”。已通过项目入口将 Fix1 归档至 [2026-11-03-m3-t2-publication-fix1](../2026-11-03-m3-t2-publication-fix1/verification.md#2026-11-03-因能力退役取消计划并归档)，`specsUpdated=false`；任务仍1/15，14项未完成未勾选。移动时6份原文件大小/SHA256一致；之后仅修正该归档的导航、追加取消状态及更新当前入链，原任务/命令/结果含义不变，旧冻结归档未改。
 
 准确新增3份已删除，foundation owner 与 foundation.files/专属测试注册已移除，未引入兼容壳、仅禁用失败用例或替代发布实现。当前产品删除共59份（原54+2+本次3）；Fix1另有6份原文件只是完整移动到归档，不计为产品清理。暂停诊断目录、辅助头及其余旧归档快照已核对保持，所有现役主规格的行为 Requirement blocks 未在本轮合并退役或 Fix1 增量；其中两页只更新退役源码/归档导航及注明待同步。
 
@@ -587,7 +587,7 @@ S1–S10的实施与适用检查已完成，N1/N2/N3已按用户明确结论通�
 
 2026-11-07 用户明确回复“好的，验收通过，同步主规格”。据此登记当前工作树的整体验收通过，依据为上节交付及 N1/N2/N3 的明确结论。普通及 profiling 安装包的可执行文件 SHA256 复核与上节一致。累计 758 项测试通过沿用此前验证，工具首次连接或启动超时、历史发布故障、文档审计与未测范围仍按原记录保留。
 
-本轮同步七项能力至 `docs/openspec/specs/`。新增 [development-profiling](../../specs/development-profiling/spec.md)，更新 application-lifecycle、foundation-files、module-boundaries、platform、renderer、telemetry-lifecycle。合并 14 项新增、12 项修改和 6 项移除，保留继续适用的场景标识。旧独立 benchmark、性能导出和 `Files::Publish` 的现役条款随对应实现退役。Fix1 的取消归档及原失败结论沿用历史记录。
+本轮同步七项能力至 `docs/openspec/specs/`。新增 [development-profiling](../../../specs/development-profiling/spec.md)，更新 application-lifecycle、foundation-files、module-boundaries、platform、renderer、telemetry-lifecycle。合并 14 项新增、12 项修改和 6 项移除，保留继续适用的场景标识。旧独立 benchmark、性能导出和 `Files::Publish` 的现役条款随对应实现退役。Fix1 的取消归档及原失败结论沿用历史记录。
 
 批准和规格同步适用于当前工作树。当前 change 目录保留在活动区。本轮执行文档及规格核对，构建、游戏运行、GPU 回放和性能采样沿用既有候选记录。
 

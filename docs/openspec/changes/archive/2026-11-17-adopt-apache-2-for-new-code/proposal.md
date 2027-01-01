@@ -9,7 +9,7 @@ tags:
 
 2026-11-17 用户确认以 `a6620be9e3e6fbc4a06244686d971b6e6ce754a9`（简称 `a6620be9`）为许可分界：历史项目代码保留 MIT，后续新增的原创代码采用 Apache-2.0。提案起点的根许可为 MIT、`Copyright (c) 2022 ACTOTG`，原字节在实施后由 [LICENSE-MIT](../../../../../LICENSE-MIT) 保存；本次保留既有授权，明确新贡献与混合文件的适用范围。
 
-依据[项目范围](../../../../scope/project-scope.md)、[文档治理](../../../../DOCUMENTATION_MAP.md)、[第三方盘点](../../../../third-party.md)及全部十一份现役规格；关联的[模块边界](../../../specs/module-boundaries/spec.md)、[平台部署](../../../specs/platform/spec.md)和[渲染部署](../../../specs/renderer/spec.md)继续成立。条款依据为 [Apache 2.0 第 2–6 条](https://www.apache.org/licenses/LICENSE-2.0)、[官方应用说明](https://www.apache.org/foundation/license-faq.html#Apply)及 [MIT 正式文本](https://opensource.org/license/mit)。
+依据[项目范围](https://github.com/AmoLim/SymoCraft/blob/7738ac840bd0dabc54257d3e0cb2f2595a46dead/docs/scope/project-scope.md)、[文档治理](https://github.com/AmoLim/SymoCraft/blob/7738ac840bd0dabc54257d3e0cb2f2595a46dead/docs/DOCUMENTATION_MAP.md)、[第三方盘点](https://github.com/AmoLim/SymoCraft/blob/7738ac840bd0dabc54257d3e0cb2f2595a46dead/docs/third-party.md)及全部十一份现役规格；关联的[模块边界](../../../specs/module-boundaries/spec.md)、[平台部署](../../../specs/platform/spec.md)和[渲染部署](../../../specs/renderer/spec.md)继续成立。条款依据为 [Apache 2.0 第 2–6 条](https://www.apache.org/licenses/LICENSE-2.0)、[官方应用说明](https://www.apache.org/foundation/license-faq.html#Apply)及 [MIT 正式文本](https://opensource.org/license/mit)。
 
 ## What Changes
 
@@ -28,7 +28,7 @@ tags:
 
 实施预计影响根 `LICENSE`、新增 `LICENSE-MIT`、`NOTICE`、`CONTRIBUTING.md`，README 许可段、`docs/third-party.md` 的项目许可边界及[游戏安装规则](../../../../../game/app/CMakeLists.txt)。只对本次真正加入原创修改的代码/构建文件补充适用声明，不批量重写历史源文件或第三方头。
 
-[Tracy change](../../integrate-renderdoc-tracy/proposal.md)已维护依赖通知，本 change 仅追加项目许可随附材料；[环境恢复 change](../../restore-windows-development-environment/proposal.md)与本 change 共享 README 等入口，实施前重读最新改动，保留其现有未提交内容。CLI 列出的 `m3-t2-publication-fix1` 残留空目录没有可读活动规划；正式[归档记录](../2026-11-03-m3-t2-publication-fix1/verification.md)不因本 change 恢复或修改。
+[Tracy change](../2026-12-28-integrate-renderdoc-tracy/proposal.md)已维护依赖通知，本 change 仅追加项目许可随附材料；[环境恢复 change](../2026-12-28-restore-windows-development-environment/proposal.md)与本 change 共享 README 等入口，实施前重读最新改动，保留其现有未提交内容。CLI 列出的 `m3-t2-publication-fix1` 残留空目录没有可读活动规划；正式[归档记录](../2026-11-03-m3-t2-publication-fix1/verification.md)不因本 change 恢复或修改。
 
 用户此次授权创建 lite 提案及 NOTICE 文案。本轮仅写 change 规划产物，根文件及安装规则留待独立实施；不进行 Git 提交/推送、规格同步、归档或实际发行。当前工作区的未提交改动不属于基线树，必须核对来源和贡献者权限后再确定许可，不能按提交日期或本次许可政策一键归类。
 

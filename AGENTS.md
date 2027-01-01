@@ -60,6 +60,22 @@ Generated skills stay in root `.agents/skills`; refresh through the wrapper's
 Before real sync/archive, confirm current authority, applicable checks and approvals;
 CLI status/validate and checked tasks do not prove runtime correctness or acceptance.
 
+## OpenSpec 变更与工作树
+本项目实行**一个 change 对应一个负责维护它的分支和工作树**。
+
+- 开工前用 `git worktree list`、`git status` 和目标工作树内的
+  `python tools/openspec/run.py list --json` 核对分支、目录、未提交改动和规划根。
+  优先复用同名工作树。其他分支继承的同名目录只作参考。归属不清时先核实，避免两处同时修改。
+- 新 change 默认从 `main` 的已提交版本创建同名分支和工作树，再在其中 propose。
+  若依赖尚未合入的变更，核对起点包含的改动，在提案中说明依赖和接口。
+  不在 `main` 先提交提案再逐次 cherry-pick 到实施分支。
+- 在归属工作树内完成提案、修订、实施、验证及获准的同步与归档。
+  需求变化时在原处用 `openspec-update-change` 修订受影响的提案、设计、增量规格和任务，
+  重新核对实施进度并运行 `python tools/openspec/run.py validate <change> --strict`。
+- 并行试验只回传结果，由归属工作树统一更新规划和任务。可独立交付的通用能力单独提案，
+  使用方只描述所需接口和本功能的行为。多个变更涉及同一需求时，先核对各自增量和依赖顺序，
+  在同步或归档前重读最新规格并解决冲突。
+
 ## Proposal 前的规格预读
 Every proposing or materially revising Agent, including delegated Agents, must:
 1. Reread this file and `docs/openspec/config.yaml`. Obtain current

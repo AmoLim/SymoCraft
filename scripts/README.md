@@ -1,6 +1,6 @@
 # Developer Scripts
 
-> 已验收候选及保留限制见 [change 验证记录](../docs/openspec/changes/integrate-renderdoc-tracy/verification.md)。构建和运行命令以仓库根目录为准。
+> 已验收候选及保留限制见 [change 验证记录](../docs/openspec/changes/archive/2026-12-28-integrate-renderdoc-tracy/verification.md)。构建和运行命令以仓库根目录为准。
 
 Python 3.10+ is required. These entry points use only the standard library, plus
 the existing external tools called through `subprocess`. No packages or tools

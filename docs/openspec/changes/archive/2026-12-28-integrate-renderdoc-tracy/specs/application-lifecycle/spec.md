@@ -45,7 +45,7 @@ Application SHALL 在普通玩家编辑取得结果后使用 [simulation 的 NPC
 - **WHEN** 玩家对资源方块发出有效即时移除请求，且同一帧有 NPC 对该方块的采集动作就绪
 - **THEN** 玩家按原交互规则和冷却先完成移除；NPC 提交时报告原目标失效，进入 Idle，资源计数不变；后续网格更新消费真实 World 编辑结果
 
-[npc]: ../../../../specs/simulation/spec.md#requirement-ordered-harvest-commit-after-player-edits
+[npc]: ../../../../../specs/simulation/spec.md#requirement-ordered-harvest-commit-after-player-edits
 
 ### Requirement: Target completion requires applicable evidence
 

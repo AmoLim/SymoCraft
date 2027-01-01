@@ -7,7 +7,7 @@ tags:
 
 ## Purpose
 
-界定 Windows `Files::Publish` 退役后的构建、文档及诊断边界。旧发布契约及故障现场见 [Fix1 历史记录](../../changes/archive/2026-11-03-m3-t2-publication-fix1/verification.md)及 [退役清单](../../changes/integrate-renderdoc-tracy/verification.md#2026-11-03-publish-追加退役范围与准确清单)。
+界定 Windows `Files::Publish` 退役后的构建、文档及诊断边界。旧发布契约及故障现场见 [Fix1 历史记录](../../changes/archive/2026-11-03-m3-t2-publication-fix1/verification.md)及 [退役清单](../../changes/archive/2026-12-28-integrate-renderdoc-tracy/verification.md#2026-11-03-publish-追加退役范围与准确清单)。
 
 ## Requirements
 

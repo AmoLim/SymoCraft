@@ -27,7 +27,7 @@ tags:
 
 ### Requirement: Acyclic authorized dependencies
 
-模块及 app SHALL 遵守[允许依赖方向](../../../../../../cmake/ModuleBoundaries.cmake)，生产 target 图 SHALL 无环，模块不反向依赖 app，已退役独立 benchmark 不得成为活动生产依赖或反向复用游戏实现，不再要求保留该产品。PUBLIC SHALL 只表达真实公开头依赖；PRIVATE/最终链接的 `LINK_ONLY` 不得被当作公开头、SDK 或编译选项传播。renderer 的窄私有 backend contract 与 platform 三桥属于明确授权例外，不是开放其他模块私有目录。
+模块及 app SHALL 遵守[允许依赖方向](../../../../../../../cmake/ModuleBoundaries.cmake)，生产 target 图 SHALL 无环，模块不反向依赖 app，已退役独立 benchmark 不得成为活动生产依赖或反向复用游戏实现，不再要求保留该产品。PUBLIC SHALL 只表达真实公开头依赖；PRIVATE/最终链接的 `LINK_ONLY` 不得被当作公开头、SDK 或编译选项传播。renderer 的窄私有 backend contract 与 platform 三桥属于明确授权例外，不是开放其他模块私有目录。
 
 simulation SHALL 是唯一允许直接链接 `symocraft_physics` 的生产模块，使用 PRIVATE 依赖；根测试与独立验证消费者可按公开接口链接该正式库。app/其他生产模块 MUST 不因 physics 纳入模块清单而取得直接链接或包含其公开/私有头的权限，也不得通过 alias 或生成器表达式绕过限制。
 
@@ -37,7 +37,7 @@ simulation SHALL 是唯一允许直接链接 `symocraft_physics` 的生产模块
 
 #### Scenario: Current renderer interfaces are explicit exceptions
 - **WHEN** 创建 renderer CPU API、CPU STATIC 门面、窄私有 backend contract 或原生后端
-- **THEN** 其依赖 SHALL 按[当前分层](../../../../../../game/modules/renderer/CMakeLists.txt)隔离；只有审核过的消费者可取得私有契约，旧 GL 不混入现代 CPU 门面
+- **THEN** 其依赖 SHALL 按[当前分层](../../../../../../../game/modules/renderer/CMakeLists.txt)隔离；只有审核过的消费者可取得私有契约，旧 GL 不混入现代 CPU 门面
 
 #### Scenario: PHYS-MOVE-A02 restricted production consumers
 - **WHEN** simulation 私有链接正式 physics 并参与游戏最终链接，或 app/World/其他生产模块通过直接链接、alias、生成器表达式尝试消费该库

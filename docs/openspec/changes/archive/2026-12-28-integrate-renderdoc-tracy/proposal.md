@@ -9,11 +9,11 @@ tags:
 
 ## Why
 
-M3/T5 已验收，接受的 EnTT、SimulationSession 与 DBG01 配套已同步主工作区。后续性能诊断改用成熟工具，避免继续维护自有逐帧采集、统计、文件协议与 benchmark 产品。提案起点由 [Application](../../../../game/app/src/application.cpp)、[GameRenderer](../../../../game/app/src/game_renderer.cpp) 与旧Performance::Session联合维护该链，普通游戏也承担采样成本；旧实现已在S8按准确清单授权退役，点时机制/结果从[T4验证](../archive/2026-10-19-m3-t4-application-simulation/verification.md)恢复。
+M3/T5 已验收，接受的 EnTT、SimulationSession 与 DBG01 配套已同步主工作区。后续性能诊断改用成熟工具，避免继续维护自有逐帧采集、统计、文件协议与 benchmark 产品。提案起点由 [Application](../../../../../game/app/src/application.cpp)、[GameRenderer](../../../../../game/app/src/game_renderer.cpp) 与旧Performance::Session联合维护该链，普通游戏也承担采样成本；旧实现已在S8按准确清单授权退役，点时机制/结果从[T4验证](../2026-10-19-m3-t4-application-simulation/verification.md)恢复。
 
-本 change 落实聊天中已选 B（仅 P1–P3）及 A（旧 benchmark 同步退役）：RenderDoc 负责帧内图形诊断，Tracy 负责 CPU 时间线与计数，telemetry 只保留必要调试数值。以[诊断场景](../../specs/development-profiling/spec.md)、[模块边界](../../specs/module-boundaries/spec.md)、[renderer](../../specs/renderer/spec.md) 和 [telemetry 生命周期](../../specs/telemetry-lifecycle/spec.md)为依据；目标不是已实现行为，也不是新的实施或 Git 授权。
+本 change 落实聊天中已选 B（仅 P1–P3）及 A（旧 benchmark 同步退役）：RenderDoc 负责帧内图形诊断，Tracy 负责 CPU 时间线与计数，telemetry 只保留必要调试数值。以[诊断场景](../../../specs/development-profiling/spec.md)、[模块边界](../../../specs/module-boundaries/spec.md)、[renderer](../../../specs/renderer/spec.md) 和 [telemetry 生命周期](../../../specs/telemetry-lifecycle/spec.md)为依据；目标不是已实现行为，也不是新的实施或 Git 授权。
 
-2026-11-03 用户追加确认：将无生产调用方的 Files::Publish 及专属测试纳入退役目标，复用 [foundation-files](../../specs/foundation-files/spec.md) 能力路径更新增量。原先“保留 Publish”的规划边界由此替代；保留历史故障和 Fix1 记录，先更新规格与准确清单，再实际退役和重新提交 N1。外部工具负责性能/图形诊断，不替代仍有效的业务正确性测试。
+2026-11-03 用户追加确认：将无生产调用方的 Files::Publish 及专属测试纳入退役目标，复用 [foundation-files](../../../specs/foundation-files/spec.md) 能力路径更新增量。原先“保留 Publish”的规划边界由此替代；保留历史故障和 Fix1 记录，先更新规格与准确清单，再实际退役和重新提交 N1。外部工具负责性能/图形诊断，不替代仍有效的业务正确性测试。
 
 ## What Changes
 
@@ -28,7 +28,7 @@ M3/T5 已验收，接受的 EnTT、SimulationSession 与 DBG01 配套已同步�
 
 **兼容性变化：** 新入口拟为 `--profile-scenario static|walk|edit`，配套有界 `--scenario-seconds 1..1200`，默认 60 秒，沿用 seed 424242、既有 regression/workload 身份、1920×1080、4x MSAA、VSync-off 请求与 allow-unfocused 的场景条件。实际能力仍核验，不静默降级；不是新正式采样协议。保留现有 renderer/seed/尺寸/MSAA/validation/VSync 参数供场景配置；旧 `--benchmark`、`--output`、warmup/sample、focus-policy/foreground-ready 等旧链参数明确拒绝并提示替代，不保留伪成功兼容壳。普通玩法、资源预检、world-summary 与有限帧诊断不改义。
 
-场景初态保留[现有映射](../../../../game/app/src/startup_options.cpp)：`walk → spawn`，`static/edit → four-chunk`；位置、yaw/pitch 使用现有 [TestScene::Checkpoint](../../../../game/modules/world/src/test_scene.cpp) 定义，初始 FOV 为 45 度，不将三个场景统一套用默认 spawn。解析映射及装配后的首次 Advance 前位姿/镜头均纳入回归。
+场景初态保留[现有映射](../../../../../game/app/src/startup_options.cpp)：`walk → spawn`，`static/edit → four-chunk`；位置、yaw/pitch 使用现有 [TestScene::Checkpoint](../../../../../game/modules/world/src/test_scene.cpp) 定义，初始 FOV 为 45 度，不将三个场景统一套用默认 spawn。解析映射及装配后的首次 Advance 前位姿/镜头均纳入回归。
 
 FPS 用实际 Presented 帧数/单调现实秒，帧间隔用相邻成功呈现返回时刻；TPS 用同窗口实际完成物理子步数/现实秒，不用 Advance 次数或设定 120 Hz。暂停/跳过不沿用旧速率，恢复重新建立窗口；尚无有效间隔时明确不可用，不产生 NaN/Inf。只累计计数/时长及最后值，不保存逐帧序列。app 读取已有推进结果与位姿，不为显示另做 World/ECS 遍历。本轮交付数值契约及读取接线，不引入新 HUD、ImGui 或调试面板；显示载体另行确认。
 
@@ -44,7 +44,7 @@ RenderDoc 不进入源码依赖、链接或产品部署，不接 `renderdoc_app.
 - **修改 `renderer`：** 原生命名/marker，退役旧性能专属结果/query；直接修改 `Modern Backend Takeover Acceptance` 中 A02/A17/A18 及 strict 准备的现役适用边界，保留实际 Info、frame ID、截图、部署/资产身份、错误与在途寿命。
 - **修改 `module-boundaries`：** 可选 profiler 依赖隔离、唯一编译 owner、旧独立产品退役及非性能 YAML 适配的独立归属；消除依赖/集成要求中继续构建旧 benchmark 的歧义。
 - **修改 `foundation-files`：** 撤销 Files::Publish 能力及旧 telemetry/runner 终态约定，移除专属实现、测试和注册；保留历史文件错误语义、失败和 Fix1 材料，不声称可靠性修复。其他基础能力、独立 YAML 适配及有效文件行为不退役。
-- **无业务变化：** [ecs](../../specs/ecs/spec.md)、[world](../../specs/world/spec.md)、[simulation](../../specs/simulation/spec.md)、[physics-core](../../specs/physics-core/spec.md)。TPS 读取现有 `AdvanceStatistics::physical_steps`，不建立第二计步或时间权威。
+- **无业务变化：** [ecs](../../../specs/ecs/spec.md)、[world](../../../specs/world/spec.md)、[simulation](../../../specs/simulation/spec.md)、[physics-core](../../../specs/physics-core/spec.md)。TPS 读取现有 `AdvanceStatistics::physical_steps`，不建立第二计步或时间权威。
 
 ## Impact
 
@@ -52,7 +52,7 @@ RenderDoc 不进入源码依赖、链接或产品部署，不接 `renderdoc_app.
 
 当前 telemetry 的 `document_io` 还服务 world-summary、foundation 文档往返和 GPU 故障探针。拟原义迁到 foundation 下独立 `symocraft_document_io` 适配 target，公开只见既有 `Data::Value`，私有消费 yaml-cpp；不使基础 `symocraft_foundation`、独立 physics 或所有 CPU 消费者传递链接 YAML/Tracy。此举不是新文件服务或序列化格式升级。
 
-NPC 草案仍只处于用户确认的 proposal 范围，属于原工作区其他 change，本 worktree 不带入、不替它生成或改写规划。它的 T5 未同步/中低端实施前门槛文字落后于当前 scope，以后者及本轮 AGENTS 为准，不把本次工具接入设为新的玩法实施批准。[Fix1](../archive/2026-11-03-m3-t2-publication-fix1/proposal.md) 的修复目标随 Publish 退役失去现役对象；2026-11-03 用户已确认取消计划归档，现已跳过规格合并完成归档，不恢复诊断、不合并未完成增量、不勾选 F/V 任务。V01–V07、1175/超时及根因未知保持历史原义，取消计划不表示问题已修复；Publish 实际移除前仍如实列出当前失败。历史 T2/T3/T4/T5 验收场景及成绩只保留对应候选身份，不要求复活已退役产品来满足旧采样门槛。
+NPC 草案仍只处于用户确认的 proposal 范围，属于原工作区其他 change，本 worktree 不带入、不替它生成或改写规划。它的 T5 未同步/中低端实施前门槛文字落后于当前 scope，以后者及本轮 AGENTS 为准，不把本次工具接入设为新的玩法实施批准。[Fix1](../2026-11-03-m3-t2-publication-fix1/proposal.md) 的修复目标随 Publish 退役失去现役对象；2026-11-03 用户已确认取消计划归档，现已跳过规格合并完成归档，不恢复诊断、不合并未完成增量、不勾选 F/V 任务。V01–V07、1175/超时及根因未知保持历史原义，取消计划不表示问题已修复；Publish 实际移除前仍如实列出当前失败。历史 T2/T3/T4/T5 验收场景及成绩只保留对应候选身份，不要求复活已退役产品来满足旧采样门槛。
 
 上述退役边界由本 change 的各原 capability 增量分别定义，不由 `development-profiling` 跨能力总括覆盖。renderer A18 的安装/CWD/资产条件与旧采样协议拆开，A17 的截图与旧异步计时拆开；保留原验收身份和全部继续有效的场景。原已归档计划、命令和成绩不回写，未实现前不修改主规格。
 
