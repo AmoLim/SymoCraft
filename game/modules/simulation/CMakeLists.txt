@@ -6,6 +6,7 @@ add_library(symocraft_simulation STATIC
     src/session.cpp
     src/item_drops.cpp
     src/inventory.cpp
+    src/content.cpp
     src/npc.cpp
     src/npc_ai.cpp
     src/player.cpp

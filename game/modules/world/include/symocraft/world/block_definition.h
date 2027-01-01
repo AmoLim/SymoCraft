@@ -10,10 +10,15 @@
 
 namespace SymoCraft::World {
     using BlockId = uint16;
-    struct HarvestRule {
-        double base_seconds;
-        std::string resource_id;
-        std::uint64_t quantity;
+    // Unresolved declarations only. Item and table identities belong to content assembly.
+    struct InlineDrop {
+        std::string item;
+        std::uint64_t minimum = 1, maximum = 1, weight = 1;
+        std::optional<std::uint64_t> empty_weight;
+    };
+    struct BlockLoot {
+        std::optional<std::string> table;
+        std::vector<InlineDrop> drops;
     };
     struct BlockDefinitionEntry {
         uint16 m_top_texture;
@@ -24,7 +29,7 @@ namespace SymoCraft::World {
         bool m_is_blendable;
         bool m_is_lightSource;
         int16 m_light_level;
-        std::optional<HarvestRule> harvest;
+        std::optional<double> break_time;
     };
     class BlockDefinition {
     public:
@@ -35,6 +40,7 @@ namespace SymoCraft::World {
         BlockDefinition(BlockDefinition&&) noexcept;
         BlockDefinition& operator=(BlockDefinition&&) noexcept;
         std::optional<BlockDefinitionEntry> Find(BlockId id) const;
+        std::optional<BlockLoot> LootDeclaration(BlockId id) const;
         std::optional<BlockId> FindId(std::string_view name) const;
         std::vector<std::pair<std::string, BlockId>> Names() const;
         void ValidateTextureLayers(std::size_t layer_count) const;

@@ -1,0 +1,14 @@
+block_tags:
+  - {id: logs, members: [oak_log]}
+  - {id: leaves, members: [oak_leaves]}
+  - {id: planks, members: [oak_planks, birch_planks]}
+  - {id: soil, members: [grass_block, dirt]}
+  - {id: stone, members: [stone]}
+
+loot_tables:
+  - id: symocraft:stone
+    pools:
+      - entries: [{item: stone}]
+
+bindings:
+  - {target: "#stone", loot_table: symocraft:stone}

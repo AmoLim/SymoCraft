@@ -5,7 +5,5 @@ harvest_log:
   bottom: 20
   isSolid: true
   isTransparent: false
-  harvest:
-    seconds: 2.0
-    resource: wood
-    quantity: 2
+  break_time: 2.0
+  drops: [{item: wood, count: 2}]

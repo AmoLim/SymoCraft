@@ -29,20 +29,26 @@ int main(int argc, char** argv) {
         Require(argc == 2, "Expected block definition path");
         std::ifstream input(argv[1], std::ios::binary);
         const std::string base{std::istreambuf_iterator<char>(input), {}};
-        const std::string entry = "\nresource_block:\n  id: 12\n  side: 2\n  top: 2\n  bottom: 2\n  isSolid: true\n  isTransparent: false\n  harvest: {seconds: 0.5, resource: wood, quantity: 2}\n";
-        Require(!BlockDefinition::FromConfig(base).Find(6)->harvest, "Old definition gained a harvest rule");
+        const std::string entry = "\nresource_block:\n  id: 12\n  side: 2\n  top: 2\n  bottom: 2\n  isSolid: true\n  isTransparent: false\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]\n";
+        Require(!BlockDefinition::FromConfig(base).Find(6)->break_time, "Old definition gained a harvest rule");
         const auto definition = BlockDefinition::FromConfig(base + entry);
-        const auto rule = definition.Find(12)->harvest;
-        Require(rule && rule->base_seconds == 0.5 && rule->resource_id == "wood" && rule->quantity == 2,
-                "Harvest rule fields differ");
+        const auto rule = definition.Find(12)->break_time;
+        const auto loot = definition.LootDeclaration(12);
+        Require(rule == 0.5 && loot && loot->drops.size() == 1 && loot->drops[0].item == "wood" &&
+                loot->drops[0].minimum == 2 && loot->drops[0].maximum == 2, "Block fields differ");
+        Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(base + entry + "  harvest: {}\n"); });
+        Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(base + entry + "  loot_table: invalid\n"); });
+        auto air = base;
+        air.insert(air.find("air_block:") + 10, "\n  break_time: 1");
+        Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(air); });
         for (const auto bad : {"0", "-1", ".nan", ".inf"}) {
             auto invalid = entry;
-            invalid.replace(invalid.find("seconds: 0.5"), 12, std::string("seconds: ") + bad);
+            invalid.replace(invalid.find("break_time: 0.5"), 15, std::string("break_time: ") + bad);
             Throws<std::runtime_error>([&] { BlockDefinition::FromConfig(base + invalid); });
         }
         for (const auto bad : {"0", "-1", "18446744073709551616"}) {
             auto invalid = entry;
-            invalid.replace(invalid.find("quantity: 2"), 11, std::string("quantity: ") + bad);
+            invalid.replace(invalid.find("count: 2"), 8, std::string("count: ") + bad);
             Throws<std::runtime_error>([&] { BlockDefinition::FromConfig(base + invalid); });
         }
         auto world = VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);

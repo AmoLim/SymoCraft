@@ -49,6 +49,7 @@ namespace SymoCraft::Simulation {
         const World::VoxelWorld& world;
         ECS::EntityId player;
         InventoryConfig inventory;
+        ContentDefinitions content;
         const InventoryStock& Stock(ECS::EntityId actor) const {
             if (state == SessionState::Failed || !registry.IsEntityValid(actor) ||
                 (actor != player && (!npcs || !registry.HasComponent<Detail::NpcComponent>(actor))) ||
@@ -81,8 +82,8 @@ namespace SymoCraft::Simulation {
         bool pending_frame = false;
         std::optional<World::EditRequest> pending_edit;
 
-        Impl(ECS::Registry& storage, const World::VoxelWorld& terrain, ECS::EntityId entity)
-            : registry(storage), world(terrain), player(entity) {}
+        Impl(ECS::Registry& storage, const World::VoxelWorld& terrain)
+            : registry(storage), world(terrain) {}
         void RequirePlayer() const {
             if (!registry.IsEntityValid(player) || !registry.HasComponent<Transform>(player) ||
                 !registry.HasComponent<Physics::RigidBody>(player) || !registry.HasComponent<Physics::HitBox>(player) ||
@@ -103,7 +104,7 @@ namespace SymoCraft::Simulation {
     SimulationSession::~SimulationSession() = default;
     std::unique_ptr<SimulationSession> SimulationSession::Create(ECS::Registry& registry,
         const World::VoxelWorld& world, PlayerPose initial, InventoryConfig inventory,
-        std::optional<DropSettings> drops) {
+        std::optional<DropSettings> drops, std::span<const ContentDocument> documents) {
         if (!PlayerMath::IsFinite(initial.position) || !std::isfinite(initial.yaw) ||
             !std::isfinite(initial.pitch) || std::abs(initial.pitch) > 89.0f)
             throw Rejected("CreateSession: initial pose is invalid");
@@ -113,17 +114,21 @@ namespace SymoCraft::Simulation {
             !registry.IsComponentRegistered<Character::CharacterComponent>() ||
             !registry.IsComponentRegistered<Character::PlayerComponent>())
             throw Rejected("CreateSession: caller must register all player components");
-        Detail::ValidateInventory(inventory);
-        Detail::DropRuntime runtime;
-        if (drops) runtime = Detail::DropRuntime(world, inventory, *drops);
+        auto implementation = std::make_unique<Impl>(registry, world);
+        if (!drops && inventory.items.empty() && documents.empty()) {
+            // World-only profiling sessions have no item catalogue for resolving block references.
+            Detail::ValidateInventory(inventory);
+        } else {
+            implementation->content = ContentDefinitions::Build(world, inventory, documents);
+        }
+        if (drops) implementation->drops = Detail::DropRuntime(world, inventory, *drops, implementation->content);
         auto initial_items = Detail::InitialInventory(inventory, true, inventory.initial_player);
         registry.RegisterComponent<InventoryStock>("InventoryStock");
         registry.RegisterComponent<PlayerInventory>("PlayerInventory");
         const auto player = CreatePlayer(registry, initial.position, initial.yaw, initial.pitch);
         registry.Emplace<InventoryStock>(player, std::move(initial_items.stock));
         registry.Emplace<PlayerInventory>(player, std::move(*initial_items.player));
-        auto implementation = std::make_unique<Impl>(registry, world, player);
-        implementation->drops = std::move(runtime);
+        implementation->player = player;
         implementation->inventory = std::move(inventory);
         TransformSystem::Update(registry);
         static_cast<void>(ReadPose(registry, player));
@@ -131,6 +136,7 @@ namespace SymoCraft::Simulation {
     }
     SessionState SimulationSession::State() const noexcept { return impl_->state; }
     ECS::EntityId SimulationSession::PlayerEntity() const noexcept { return impl_->player; }
+    const ContentDefinitions& SimulationSession::Content() const noexcept { return impl_->content; }
     const InventoryConfig& SimulationSession::InventoryRules() const noexcept { return impl_->inventory; }
     InventoryVersion SimulationSession::VersionOf(ECS::EntityId actor) const {
         return {actor, impl_->Stock(actor).revision};

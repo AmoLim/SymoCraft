@@ -191,7 +191,7 @@ namespace {
         std::string definitions{std::istreambuf_iterator<char>(input), {}};
         const auto log = definitions.find("oak_log:");
         Require(log != std::string::npos, "Missing production block fixture");
-        definitions.insert(log + 8, "\n  harvest: {seconds: 0.5, resource: wood, quantity: 2}");
+        definitions.insert(log + 8, "\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]");
         auto world = World::VoxelWorld::Create(World::BlockDefinition::FromConfig(definitions), {424242, 2, false}, nullptr, true);
         for (int x = -6; x <= 6; ++x) for (int z = -6; z <= 6; ++z)
             world->TryEdit({World::EditOperation::Set, {x, 199, z}, 5});
@@ -206,7 +206,8 @@ namespace {
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
         auto session = SimulationSession::Create(registry, *world, {{-2.5f, 200.9f, .5f}, 0, -20},
-            InventoryConfig::FromDocument(Data::LoadYamlFile(root / "configs/inventory.yaml")), DropSettings{});
+            InventoryConfig::FromDocuments(Data::LoadYamlFile(root / "configs/inventory.yaml"),
+                Data::LoadYamlFile(root / "configs/items.yaml")), DropSettings{});
         NpcConfig config;
         config.position = {-.5f, 200.9f, .5f};
         const auto first = session->AddNpc(config);

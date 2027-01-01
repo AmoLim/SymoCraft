@@ -41,7 +41,7 @@ namespace SymoCraft::Simulation::Detail {
     }
 
     DropRuntime::DropRuntime(const World::VoxelWorld& world, const InventoryConfig& inventory,
-                             const DropSettings& settings) : player_pickup_(settings.player_pickup) {
+                             const DropSettings& settings, const ContentDefinitions& content) : player_pickup_(settings.player_pickup) {
         if (!world.TracksTargets()) throw Rejected("Gameplay drops require tracked World targets");
         const auto check = [&](const std::string& rule, const ItemAmount& item) {
             if (!inventory.Find(item.id)) throw Rejected("Drop rule " + rule + " references unknown item " + item.id);
@@ -51,8 +51,24 @@ namespace SymoCraft::Simulation::Detail {
         for (const auto& [name,id] : world.BlockNames()) {
             if (name == "air_block" || name == "water_still") continue;
             const auto block = world.DescribeBlock(id);
-            const auto& harvest = block->harvest;
-            ItemAmount primary = harvest ? ItemAmount{harvest->resource_id, harvest->quantity} : ItemAmount{name,1};
+            ItemAmount primary{name, 1};
+            if (block->break_time) {
+                // Only bridge the fixed primary of existing harvestable resources.
+                // Additional pools and tree eligibility remain descriptions.
+                const auto found = content.products.find(id);
+                const LootEntry* fixed = nullptr;
+                if (found != content.products.end()) {
+                    for (const auto& pool : found->second.base) {
+                        if (pool.original_tree_leaf || pool.entries.size() != 1) continue;
+                        const auto& entry = pool.entries.front();
+                        if (!entry.item || entry.minimum != entry.maximum) continue;
+                        if (fixed) throw Rejected(name + ": ambiguous fixed harvest product");
+                        fixed = &entry;
+                    }
+                }
+                if (!fixed) throw Rejected(name + ": gameplay requires one fixed harvest product");
+                primary = {*fixed->item, fixed->minimum};
+            }
             check(name, primary);
             products_[id].push_back(std::move(primary));
         }

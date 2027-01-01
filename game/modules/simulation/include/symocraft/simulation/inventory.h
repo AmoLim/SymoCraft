@@ -20,7 +20,6 @@ namespace SymoCraft::Simulation {
         bool rotatable = false;
         EquipmentSlot slot = EquipmentSlot::None;
         int extra_rows = 0, extra_slots = 0;
-        std::string category;
         int Area() const { return width * height; }
     };
     struct ItemAmount {
@@ -33,7 +32,7 @@ namespace SymoCraft::Simulation {
         std::vector<ItemDefinition> items;
         std::vector<ItemAmount> initial_player;
         std::vector<std::string> initial_bindings;
-        static InventoryConfig FromDocument(const Data::Value& data);
+        static InventoryConfig FromDocuments(const Data::Value& data, const Data::Value& catalogue);
         const ItemDefinition* Find(std::string_view id) const;
     };
     struct Cell {

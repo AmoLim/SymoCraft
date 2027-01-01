@@ -24,6 +24,8 @@
 #include <cstdio>
 #include <cmath>
 #include <iostream>
+#include <filesystem>
+#include <vector>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -65,8 +67,29 @@ namespace SymoCraft::Application {
                 }
                 return World::BlockDefinition::FromConfig(text);
             } catch (const std::exception& error) {
-                throw std::runtime_error(std::string("Failed to load block configuration: ") + error.what());
+                const auto paths = npc_scene ? "configs/blockFormats.yaml + configs/npc_blocks.yaml" : "configs/blockFormats.yaml";
+                throw std::runtime_error(std::string("Failed to load block configuration: ") + error.what() + " (" + paths + ")");
             }
+        }
+
+        static std::vector<Simulation::ContentDocument> ReadContent()
+        {
+            const std::filesystem::path directory{"configs/content"};
+            std::vector<std::filesystem::path> files;
+            for (const auto& file : std::filesystem::directory_iterator(Assets::Resolve(directory))) {
+                if (file.is_regular_file() && file.path().extension() == ".yaml")
+                    files.push_back(directory / file.path().filename());
+            }
+            std::sort(files.begin(), files.end());
+            std::vector<Simulation::ContentDocument> documents;
+            for (const auto& path : files) {
+                try {
+                    documents.push_back({path.generic_string(), Data::LoadYamlFile(Assets::Resolve(path))});
+                } catch (const std::exception& error) {
+                    throw std::runtime_error(path.generic_string() + ": " + error.what());
+                }
+            }
+            return documents;
         }
 
         static glm::vec3 ScenePosition(const Data::Value& value)
@@ -253,10 +276,11 @@ namespace SymoCraft::Application {
             run->registry = std::make_unique<ECS::Registry>();
             RegisterComponents(*run->registry);
             Assembled(Detail::AssemblyStage::Registry);
+            const auto documents = scenario ? std::vector<Simulation::ContentDocument>{} : ReadContent();
             run->session = Simulation::SimulationSession::Create(*run->registry, *run->world,
                 {prepared.pose.position, prepared.pose.yaw, prepared.pose.pitch},
                 scenario ? Simulation::InventoryConfig{} : Detail::ReadInventoryConfig(),
-                scenario ? std::nullopt : std::optional{Simulation::DropSettings{!DemoMode()}});
+                scenario ? std::nullopt : std::optional{Simulation::DropSettings{!DemoMode()}}, documents);
             Assembled(Detail::AssemblyStage::Session);
             if (npc_config.IsDefined()) {
                 const auto& npcs = npc_config["npcs"];

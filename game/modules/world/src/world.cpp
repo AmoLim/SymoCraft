@@ -72,6 +72,7 @@ namespace SymoCraft::World {
         const auto block = impl_->Read(position);
         return {block.block_id == 0 ? BlockQueryStatus::OutsideWorld : BlockQueryStatus::Found, block};
     }
+    std::optional<BlockLoot> VoxelWorld::LootDeclaration(BlockId id) const { return impl_->definition.LootDeclaration(id); }
     bool VoxelWorld::TracksTargets() const noexcept { return impl_->track_harvest_targets; }
     std::vector<std::pair<std::string, BlockId>> VoxelWorld::BlockNames() const { return impl_->definition.Names(); }
     std::optional<BlockDefinitionEntry> VoxelWorld::DescribeBlock(BlockId id) const { return impl_->definition.Find(id); }
@@ -85,7 +86,7 @@ namespace SymoCraft::World {
         const auto query = QueryBlock(position);
         if (query.status != BlockQueryStatus::Found) return std::nullopt;
         const auto rule = DescribeBlock(query.block.block_id);
-        if (!rule || !rule->harvest) return std::nullopt;
+        if (!rule || !rule->break_time) return std::nullopt;
         return CaptureTarget(position);
     }
     std::optional<HarvestTarget> VoxelWorld::CaptureTarget(BlockCoord position) const
@@ -110,7 +111,7 @@ namespace SymoCraft::World {
         impl_->EnsureMutable();
         if (!IsHarvestTargetValid(target)) return {EditStatus::Rejected, EditRejection::StaleTarget};
         const auto rule = DescribeBlock(target.block_id);
-        if (!rule || !rule->harvest) return {EditStatus::Rejected, EditRejection::StaleTarget};
+        if (!rule || !rule->break_time) return {EditStatus::Rejected, EditRejection::StaleTarget};
         return TryRemove(PlanRemoval(target));
     }
     EditResult VoxelWorld::TryEdit(EditRequest request)

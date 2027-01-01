@@ -67,6 +67,7 @@ namespace SymoCraft::World {
         VoxelWorld& operator=(VoxelWorld&&) = delete;
         BlockQueryResult QueryBlock(BlockCoord position) const noexcept;
         std::optional<BlockDefinitionEntry> DescribeBlock(BlockId id) const;
+        std::optional<BlockLoot> LootDeclaration(BlockId id) const;
         bool TracksTargets() const noexcept;
         std::vector<std::pair<std::string, BlockId>> BlockNames() const;
         std::optional<BlockId> FindBlockId(std::string_view name) const;
