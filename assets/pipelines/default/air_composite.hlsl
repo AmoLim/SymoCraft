@@ -52,7 +52,11 @@ float4 AirPS(AirVertex input) : SV_TARGET
     float4 scene = scene_color.Load(texel);
     // MSAA resolves alpha as well as RGB. Only an actual leaf sample gets
     // the vegetation code; mixed water/solid samples remain ordinary terrain.
-    bool leaf = front >= back && uint(scene.a * 255.1f) == 253u;
+    uint material = uint(scene.a * 255.1f);
+    bool leaf = front >= back && material == 253u;
+    // Posed characters have no motion vectors. Use the existing TAA bypass
+    // code so their animation is not reprojected as stationary terrain.
+    bool character = front >= back && material >= 224u && material < 253u;
     float3 surface = scene.rgb;
     if (front < 1.0f)
     {
@@ -65,5 +69,5 @@ float4 AirPS(AirVertex input) : SV_TARGET
         float3 eye = camera_position_world.xyz;
         surface = FogDaySurface(surface, eye, eye + surface_distance * ray);
     }
-    return float4(surface + shafts, leaf ? 253.0f / 255.0f : 1.0f);
+    return float4(surface + shafts, character ? 254.0f / 255.0f : (leaf ? 253.0f / 255.0f : 1.0f));
 }

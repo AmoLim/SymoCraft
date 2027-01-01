@@ -96,6 +96,8 @@ struct CharacterDraw {
     glm::mat4 object_transform{1.0f};
     // Clip-space geometry for the application's small demo overlay.
     bool screen_space = false;
+    // Opt in to the scene lighting and shadow passes for world-space geometry.
+    bool scene_lighting = false;
 };
 
 struct MeshDraw {

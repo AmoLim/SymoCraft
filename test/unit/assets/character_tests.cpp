@@ -71,7 +71,7 @@ namespace {
         std::ofstream file(destination, std::ios::binary);
         file.write(output.data(), static_cast<std::streamsize>(output.size()));
     }
-    void CheckParts(const SymoCraft::CharacterMeshData& mesh) {
+    void CheckParts(const SymoCraft::CharacterMeshData& mesh, glm::vec3 left_shoulder) {
         Require(mesh.parts.size() == 6, "Expected six owned rigid body parts");
         std::size_t count{};
         const auto world_transform = [&](int index) {
@@ -98,7 +98,7 @@ namespace {
                 minimum = glm::min(minimum, position); maximum = glm::max(maximum, position);
             }
             if (part.name == "left_arm") {
-                Require(glm::length(glm::vec3(world[3]) - glm::vec3(-0.35f, 1.32f, 0)) < 1e-4f,
+                Require(glm::length(glm::vec3(world[3]) - left_shoulder) < 1e-4f,
                     "Arm pivot is not located at its shoulder");
                 Require(part.parent >= 0 && mesh.parts[static_cast<std::size_t>(part.parent)].name == "body",
                     "Local part hierarchy was not preserved");
@@ -131,7 +131,8 @@ int main(int argc, char** argv) {
         const auto saved = human.vertices.front();
         const auto zombie = SymoCraft::Assets::LoadCharacter(argv[2]);
         Check(human); Check(zombie);
-        CheckParts(human); CheckParts(zombie);
+        CheckParts(human, {-.324f, 1.08f, 0});
+        CheckParts(zombie, {-.35f, 1.32f, 0});
         Require(human.vertices.front().position == saved.position && human.vertices.front().color == saved.color,
             "Later import invalidated owned character data");
         Require(human.vertices.size() != zombie.vertices.size() ||

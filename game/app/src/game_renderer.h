@@ -54,7 +54,7 @@ public:
     Rendering::Backend Backend() const noexcept;
     std::string ProfilingIdentity() const;
     std::uint16_t LoadAtlas(const std::filesystem::path& path);
-    void LoadCharacter(const std::string& model, const std::filesystem::path& path);
+    void LoadCharacter(const std::string& model, const std::filesystem::path& path, bool scene_lighting = false);
     void SetCharacterInstances(std::span<const CharacterInstance> instances);
     void SetDrops(std::span<const Simulation::ItemDrop> piles);
     void SetDemoOverlay(const DemoOverlayData& overlay);

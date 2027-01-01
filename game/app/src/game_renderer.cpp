@@ -18,6 +18,7 @@
 #include <symocraft/world/world.h>
 #include <symocraft/profiling/profiling.h>
 #include <array>
+#include <cmath>
 #include <algorithm>
 #include <iostream>
 #include <exception>
@@ -129,7 +130,10 @@ struct GameRenderer::Impl {
         glm::vec3 pivot{}, rotation_axis{1,0,0};
         Rendering::CharacterMeshHandle mesh;
     };
-    struct CharacterModel { std::vector<CharacterPartResource> parts; };
+    struct CharacterModel {
+        std::vector<CharacterPartResource> parts;
+        bool scene_lighting{};
+    };
     std::map<std::string, CharacterModel> character_models;
     std::vector<Rendering::CharacterDraw> characters;
     std::map<std::string,Rendering::CharacterMeshHandle> drop_meshes;
@@ -244,13 +248,14 @@ MeshUpload GameRenderer::Synchronize(const World::VoxelWorld& world) {
     state.cache->AppendDraws(state.atlas, state.draws);
     return {upload.upload_bytes, upload.created_meshes + upload.updated_meshes};
 }
-void GameRenderer::LoadCharacter(const std::string& model, const std::filesystem::path& path) {
+void GameRenderer::LoadCharacter(const std::string& model, const std::filesystem::path& path, bool scene_lighting) {
     auto& state = *impl_;
     if (!state.modern) throw std::invalid_argument("character display requires a modern renderer");
     if (model.empty()) throw std::invalid_argument("character model name is empty");
     if (state.character_models.contains(model)) throw std::invalid_argument("character model already loaded");
     const auto mesh = Assets::LoadCharacter(path);
     Impl::CharacterModel candidate;
+    candidate.scene_lighting = scene_lighting;
     candidate.parts.reserve(std::max<std::size_t>(1, mesh.parts.size()));
     auto [slot,inserted] = state.character_models.try_emplace(model);
     if (!inserted) throw std::invalid_argument("character model already loaded");
@@ -260,6 +265,15 @@ void GameRenderer::LoadCharacter(const std::string& model, const std::filesystem
         } else for (const auto& part : mesh.parts) {
             CharacterMeshData geometry;
             geometry.vertices = part.vertices;
+            // Bracken stores linear colors. Only Vulkan's fixed-light path expects display values.
+            if (scene_lighting && state.backend == Rendering::Backend::Vulkan) {
+                for (auto& vertex : geometry.vertices) {
+                    for (int i = 0; i < 3; ++i) {
+                        auto& c = vertex.color[i];
+                        c = std::clamp(c <= .0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - .055f, 0.f, 1.f);
+                    }
+                }
+            }
             Impl::CharacterPartResource resource{part.name,part.parent,part.local_transform,part.pivot,part.rotation_axis,{}};
             resource.mesh = state.modern->CreateCharacterMesh(geometry);
             candidate.parts.push_back(std::move(resource));
@@ -306,7 +320,7 @@ void GameRenderer::SetCharacterInstances(std::span<const CharacterInstance> inst
             return transforms[index];
         };
         for (std::size_t index=0;index<parts.size();++index)
-            candidate.push_back({parts[index].mesh,compose(compose,index)});
+            candidate.push_back({parts[index].mesh, compose(compose,index), false, found->second.scene_lighting});
     }
     poses.Retain(active);
     state.characters.swap(candidate);
