@@ -6,7 +6,7 @@ set(SYMOCRAFT_REQUIRED_ASSETS
     ai/human_harvest.xml
     ai/zombie_idle.xml
     ai/npc_nodes.xml
-    characters/human.glb
+    characters/Bracken.glb
     characters/zombie.glb
     textures/texture_atlas.png
 )

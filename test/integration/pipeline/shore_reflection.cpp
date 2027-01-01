@@ -1,4 +1,5 @@
 #include <symocraft/assets/asset_paths.h>
+#include <symocraft/assets/character.h>
 #include <symocraft/platform/window.h>
 #include <symocraft/pipeline/description.h>
 #include <symocraft/renderer/renderer.h>
@@ -527,6 +528,56 @@ void SurfaceLighting(Renderer& renderer, Window& window, FrameInput& frame, Text
     renderer.DestroyMesh(floor);
 }
 
+// Render the shipped mesh on a gray floor. A roof outside the camera ray
+// blocks the sun, and the projected head lands clear of the visible body.
+void VillagerLighting(Renderer& renderer, Window& window, FrameInput& frame, TextureArrayHandle atlas,
+                      const std::filesystem::path& shader_root) {
+    const auto day = Pipeline::LoadDescription(shader_root).SelectConstants("day");
+    const glm::vec3 sun{day[0][0], day[0][1], day[0][2]};
+    const auto ground = renderer.CreateMesh(Quad({{{10,90,-10},{-10,90,-10},{-10,90,10},{10,90,10}}},4));
+    const auto roof = renderer.CreateMesh(Quad({{{5,94,-4},{0,94,-4},{0,94,1},{5,94,1}}},4));
+    const std::array<MeshDraw,2> draws{{{ground,atlas},{roof,atlas}}};
+    const auto model = renderer.CreateCharacterMesh(Assets::LoadCharacter(Assets::Resolve("characters/Bracken.glb")));
+    std::array villagers{CharacterDraw{model}, CharacterDraw{model}};
+    for (auto& draw : villagers) {
+        draw.scene_lighting = true;
+        draw.object_transform[3] = {0,90,0,1};
+    }
+    villagers[1].object_transform[3].x = 2.0f;
+    frame.camera.position = {3,94,5};
+    frame.camera.forward = glm::normalize(glm::vec3{0,91,0} - frame.camera.position);
+    frame.draws = std::span(draws).first(1);
+    frame.characters = villagers;
+    const auto lit = Capture(renderer, window, frame);
+    frame.draws = draws;
+    const auto shade = Capture(renderer, window, frame);
+    frame.draws = std::span(draws).first(1);
+    frame.characters = std::span(villagers).last(1);
+    const auto removed = Capture(renderer, window, frame);
+    villagers[0].scene_lighting = false;
+    frame.characters = villagers;
+    const auto unlit = Capture(renderer, window, frame);
+
+    const glm::vec3 receiver = glm::vec3{0,91.5f,0} - sun * (1.5f / sun.y);
+    const auto red = [&](const Screenshot& shot, glm::vec3 point) {
+        return Sample(shot, frame.camera, point)[0];
+    };
+    const glm::vec3 top{0,91.83f,0};
+    const int direct = red(lit, top), covered = red(shade, top);
+    const int shadow = red(lit, receiver), clear = red(removed, receiver);
+    std::cout << "Bracken top lit/covered " << direct << '/' << covered
+              << ", floor cast/removed/unlit " << shadow << '/' << clear << '/' << red(unlit, receiver) << std::endl;
+    if (direct - covered < 12 || covered < 1 || clear - shadow < 12 ||
+        std::abs(clear - red(unlit, receiver)) > 5 ||
+        std::abs(red(lit, receiver + glm::vec3{2,0,0}) - red(removed, receiver + glm::vec3{2,0,0})) > 5)
+        throw std::runtime_error("Expected independent Bracken lighting, shadow casting and removal");
+    frame.draws = {};
+    frame.characters = {};
+    renderer.DestroyCharacterMesh(model);
+    renderer.DestroyMesh(roof);
+    renderer.DestroyMesh(ground);
+}
+
 void Run(unsigned samples) {
     Platform::Runtime runtime;
     RendererConfig config;
@@ -600,6 +651,7 @@ void Run(unsigned samples) {
     DaySky(renderer, *window, frame, atlas, water, config.shader_asset_root);
     CastShadow(renderer, *window, frame, atlas, config.shader_asset_root);
     SurfaceLighting(renderer, *window, frame, atlas, config.shader_asset_root);
+    VillagerLighting(renderer, *window, frame, atlas, config.shader_asset_root);
     AirLighting(renderer, *window, frame, atlas, config.shader_asset_root);
     renderer.DestroyMesh(bed);
     renderer.DestroyMesh(landmark);

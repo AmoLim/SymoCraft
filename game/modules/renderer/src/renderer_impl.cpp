@@ -170,7 +170,8 @@ FrameResult RendererState::Render(const FrameInput& frame) {
         prepared.characters.reserve(frame.characters.size());
         for (const auto& draw : frame.characters) {
             ValidateTransform(draw.object_transform);
-            prepared.characters.push_back({resources_.Id(draw.mesh), resources_.CharacterMesh(draw.mesh), draw.object_transform, draw.screen_space});
+            prepared.characters.push_back({resources_.Id(draw.mesh), resources_.CharacterMesh(draw.mesh), draw.object_transform,
+                                           draw.screen_space, draw.scene_lighting});
         }
         for (const auto& draw : frame.draws) {
             ValidateTransform(draw.object_transform);

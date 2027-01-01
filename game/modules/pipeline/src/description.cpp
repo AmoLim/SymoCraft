@@ -133,6 +133,8 @@ Description LoadDescription(const std::filesystem::path& shader_root) {
         pass.pixel_shader = pixel;
         if (input == "scene_meshes") pass.input = Input::SceneMeshes;
         else if (input == "character_meshes") pass.input = Input::CharacterMeshes;
+        else if (input == "world_characters") pass.input = Input::WorldCharacters;
+        else if (input == "character_overlays") pass.input = Input::CharacterOverlays;
         else if (input == "selection_lines") pass.input = Input::SelectionLines;
         else if (input == "fullscreen_triangle") pass.input = Input::FullscreenTriangle;
         else fail("Unsupported geometry input: " + input);
@@ -168,6 +170,15 @@ Description LoadDescription(const std::filesystem::path& shader_root) {
         else if (target == "reduced_color_a") pass.target = Target::ReducedColorA;
         else if (target == "reduced_color_b") pass.target = Target::ReducedColorB;
         else fail("Unsupported frame target: " + target);
+        if (pass.input == Input::WorldCharacters) {
+            const bool caster = pass.binding == Binding::None && pass.target == Target::Aux2FloatDepth;
+            const bool receiver = pass.binding == Binding::Aux2Only && pass.target == Target::LinearSceneDepth;
+            if (!caster && !receiver)
+                fail("World characters require none with aux2_float_depth or aux2_only with linear_scene_depth");
+        }
+        if (pass.input == Input::CharacterOverlays &&
+            (pass.binding != Binding::None || pass.target != Target::FrameColorDepth))
+            fail("Character overlays require none with frame_color_depth");
         if (const auto sampled = SampledTarget(pass.binding)) {
             if (pass.target == *sampled)
                 fail("A pass cannot sample the auxiliary color while writing to it");

@@ -13,7 +13,13 @@ namespace SymoCraft::Pipeline {
 
 inline constexpr char ManifestFilename[] = "pipeline.txt";
 
-enum class Input { SceneMeshes, CharacterMeshes, SelectionLines, FullscreenTriangle };
+enum class Input { SceneMeshes, CharacterMeshes, SelectionLines, FullscreenTriangle, WorldCharacters, CharacterOverlays };
+
+// Legacy character_meshes draws both groups. Split passes share the vertex layout.
+constexpr bool UsesCharacterVertices(Input input) {
+    return input == Input::CharacterMeshes || input == Input::WorldCharacters || input == Input::CharacterOverlays;
+}
+
 // Texture arrays use t0; the earlier auxiliary colors use t1 and t2, respectively.
 enum class Binding { None, TextureArray, TextureArrayAndAuxColor, TextureArrayAndAux2, Aux2Only, CompositeInputs, FrameHistoryInputs, TemporalInputs, TemporalPresent,
                      LinearColor, ReducedColorA, ReducedColorB, DisplayInputs };

@@ -40,6 +40,7 @@ struct PreparedFrame {
         std::shared_ptr<const CharacterMeshData> data;
         glm::mat4 object_transform{1.0f};
         bool screen_space = false;
+        bool scene_lighting = false;
     };
     std::vector<Character> characters;
 };

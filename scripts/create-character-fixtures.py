@@ -1,4 +1,4 @@
-"""Run with Blender --background --factory-startup --python <this file>."""
+"""Rebuild the zombie only with Blender --background --factory-startup --python <this file>."""
 
 from pathlib import Path
 import bpy
@@ -22,12 +22,12 @@ def cube(name, center, size, color):
     return part
 
 
-def create_model(name, zombie):
+def create_zombie():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
-    skin = (0.22, 0.48, 0.12) if zombie else (0.70, 0.39, 0.20)
-    shirt = (0.25, 0.15, 0.38) if zombie else (0.04, 0.24, 0.65)
-    trousers = (0.09, 0.12, 0.10) if zombie else (0.10, 0.14, 0.25)
+    skin = (0.22, 0.48, 0.12)
+    shirt = (0.25, 0.15, 0.38)
+    trousers = (0.09, 0.12, 0.10)
     parts = {
         "left_leg": cube("left_leg", (-0.14, 0, 0.37), (0.24, 0.28, 0.74), trousers),
         "right_leg": cube("right_leg", (0.14, 0, 0.37), (0.24, 0.28, 0.74), trousers),
@@ -40,11 +40,8 @@ def create_model(name, zombie):
     details = [
         cube("left_eye", (-0.105, -0.207, 1.61), (0.07, 0.025, 0.07), (0.015, 0.015, 0.015)),
         cube("right_eye", (0.105, -0.207, 1.61), (0.07, 0.025, 0.07), (0.015, 0.015, 0.015)),
+        cube("mouth", (0, -0.207, 1.43), (0.20, 0.025, 0.06), (0.03, 0.08, 0.02)),
     ]
-    if zombie:
-        details.append(cube("mouth", (0, -0.207, 1.43), (0.20, 0.025, 0.06), (0.03, 0.08, 0.02)))
-    else:
-        details.append(cube("hair", (0, 0.02, 1.79), (0.46, 0.40, 0.10), (0.08, 0.035, 0.015)))
     bpy.ops.object.select_all(action="DESELECT")
     for detail in [parts["head"], *details]:
         detail.select_set(True)
@@ -73,9 +70,9 @@ def create_model(name, zombie):
         axis.location = (1, 0, 0)
     bpy.ops.object.select_all(action="SELECT")
     bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(DESTINATION / f"{name}.blend"))
+    bpy.ops.wm.save_as_mainfile(filepath=str(DESTINATION / "zombie.blend"))
     bpy.ops.export_scene.gltf(
-        filepath=str(DESTINATION / f"{name}.glb"), export_format="GLB",
+        filepath=str(DESTINATION / "zombie.glb"), export_format="GLB",
         use_selection=True, export_yup=True, export_normals=True,
         export_materials="NONE", export_vertex_color="ACTIVE",
         export_all_vertex_colors=False, export_active_vertex_color_when_no_material=True,
@@ -84,5 +81,4 @@ def create_model(name, zombie):
 
 
 DESTINATION.mkdir(parents=True, exist_ok=True)
-create_model("human", False)
-create_model("zombie", True)
+create_zombie()

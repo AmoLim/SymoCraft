@@ -29,7 +29,7 @@
       [0.40, 3.80, 0.34, 0.46]
     ]
   },
-  "includes": ["draw_constants.hlsli", "sun_projection.hlsli", "sunlit_air.hlsli", "shaft_dither.hlsli", "shaft_display.hlsli", "frame_depth.hlsli", "camera_jitter.hlsli", "ambient_occlusion.hlsli", "daylight_atmosphere.hlsli"],
+  "includes": ["draw_constants.hlsli", "sun_projection.hlsli", "sunlit_air.hlsli", "shaft_dither.hlsli", "shaft_display.hlsli", "frame_depth.hlsli", "camera_jitter.hlsli", "ambient_occlusion.hlsli", "daylight_atmosphere.hlsli", "surface_lighting.hlsli"],
   "programs": {
     "air_composite": {"source": "air_composite.hlsl", "vs": "AirVS", "ps": "AirPS"},
     "reduce_color": {"source": "postprocess.hlsl", "vs": "PostVS", "ps": "ReducePS"},
@@ -46,11 +46,15 @@
     "mirrored_bank": {"source": "blocks.hlsl", "vs": "ReflectedVS"},
     "terrain": {"source": "blocks.hlsl", "ps": "TerrainPS"},
     "river_surface": {"source": "blocks.hlsl", "vs": "WaterVS", "ps": "WaterPS"},
+    "character_shadow": {"source": "world_character.hlsl", "vs": "ShadowVS", "ps": "ShadowPS"},
+    "world_character": {"source": "world_character.hlsl", "vs": "VSMain", "ps": "PSMain"},
     "character": {"source": "character.hlsl", "vs": "VSMain", "ps": "PSMain"},
     "selection": {"source": "selection.hlsl", "vs": "VSMain", "ps": "PSMain"}
   },
   "passes": [
     {"name": "sun_casters", "input": "scene_meshes", "vs": "sun_depth", "ps": "sun_depth", "binding": "texture_array",
+     "target": "aux2_float_depth", "depth": "less_write", "cull": "none"},
+    {"name": "character_casters", "input": "world_characters", "vs": "character_shadow", "ps": "character_shadow", "binding": "none",
      "target": "aux2_float_depth", "depth": "less_write", "cull": "none"},
     {"name": "reflected_sky", "input": "fullscreen_triangle", "vs": "mirrored_sky", "ps": "sky", "binding": "aux2_only",
      "target": "aux_color_depth", "depth": "disabled", "cull": "none"},
@@ -59,6 +63,8 @@
     {"name": "sky", "input": "fullscreen_triangle", "vs": "sky", "ps": "sky", "binding": "aux2_only",
      "target": "linear_scene_depth", "depth": "disabled", "cull": "none"},
     {"name": "world", "input": "scene_meshes", "vs": "blocks", "ps": "terrain", "binding": "texture_array_and_aux2",
+     "target": "linear_scene_depth", "depth": "less_write", "cull": "back"},
+    {"name": "world_characters", "input": "world_characters", "vs": "world_character", "ps": "world_character", "binding": "aux2_only",
      "target": "linear_scene_depth", "depth": "less_write", "cull": "back"},
     {"name": "water", "input": "scene_meshes", "vs": "river_surface", "ps": "river_surface", "binding": "texture_array_and_aux_color",
      "target": "linear_scene_depth", "depth": "less_write", "cull": "back", "blend": "alpha_over_clear_alpha"},
@@ -76,7 +82,7 @@
      "target": "color_history", "depth": "disabled", "cull": "none"},
     {"name": "color_display", "input": "fullscreen_triangle", "vs": "temporal", "ps": "temporal_present", "binding": "temporal_present",
      "target": "frame_color_depth", "depth": "disabled", "cull": "none"},
-    {"name": "characters", "input": "character_meshes", "vs": "character", "ps": "character", "binding": "none",
+    {"name": "characters", "input": "character_overlays", "vs": "character", "ps": "character", "binding": "none",
      "target": "frame_color_depth", "depth": "less_write", "cull": "back"},
     {"name": "selection", "input": "selection_lines", "vs": "selection", "ps": "selection", "binding": "none",
      "target": "frame_color_depth", "depth": "less_write", "cull": "none"},

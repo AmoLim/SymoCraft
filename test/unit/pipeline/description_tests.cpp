@@ -151,6 +151,29 @@ int main() try {
     const std::string horizontal = "pass first fullscreen_triangle v p reduced_color_a reduced_color_b disabled none\n";
     const std::string vertical = "pass second fullscreen_triangle v p reduced_color_b reduced_color_a disabled none\n";
     const std::string display = "pass display fullscreen_triangle v mapped.ps.dxil display_inputs frame_color_depth disabled none\n";
+    const std::string caster = "pass people_shadow world_characters v p none aux2_float_depth less_write none\n";
+    const std::string receiver = "pass people world_characters v p aux2_only linear_scene_depth less_write back\n";
+    const std::string overlay = "pass hud character_overlays v p none frame_color_depth less_write back\n";
+    const auto split = fixture.Load(scalar_size + scalar_write + caster + scene + receiver + linear + reduce + display + overlay);
+    if (split.passes[1].input != Pipeline::Input::WorldCharacters ||
+        split.passes[3].input != Pipeline::Input::WorldCharacters ||
+        split.passes[3].binding != Pipeline::Binding::Aux2Only ||
+        split.passes.back().input != Pipeline::Input::CharacterOverlays ||
+        !Pipeline::UsesCharacterVertices(actors.passes.front().input) ||
+        !Pipeline::UsesCharacterVertices(split.passes[1].input) ||
+        !Pipeline::UsesCharacterVertices(split.passes.back().input) ||
+        Pipeline::UsesCharacterVertices(split.passes.front().input))
+        throw std::runtime_error("Character caster, receiver and overlay inputs were not preserved");
+    fixture.Reject(scalar_size + receiver, "requires an earlier pass");
+    fixture.Reject(scalar_size + "pass bad world_characters v p aux2_only aux2_float_depth less_write none\n",
+                   "World characters require");
+    fixture.Reject("pass bad world_characters v p none linear_scene_depth less_write back\n", "World characters require");
+    fixture.Reject("pass bad world_characters v p none frame_color_depth less_write back\n", "World characters require");
+    fixture.Reject(scalar_size + "pass bad character_overlays v p none aux2_float_depth less_write none\n",
+                   "Character overlays require");
+    fixture.Reject(scalar_size + scalar_write + "pass bad character_overlays v p aux2_only frame_color_depth less_write back\n",
+                   "Character overlays require");
+
     const auto hdr = fixture.Load(scene + linear + reduce + horizontal + vertical + display + update_color + display_color + lines);
     if (hdr.passes[0].target != Pipeline::Target::LinearSceneDepth ||
         hdr.passes[1].target != Pipeline::Target::LinearColor || hdr.passes[3].binding != Pipeline::Binding::ReducedColorA ||

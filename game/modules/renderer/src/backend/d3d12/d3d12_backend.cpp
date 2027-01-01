@@ -12,6 +12,7 @@
 #include <dxgi1_6.h>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/matrix.hpp>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -1501,13 +1502,27 @@ FrameResult D3D12Backend::Render(const PreparedFrame& input) {
                     result.statistics.drawn_vertices += 3;
                     continue;
                 }
-                if (pass.input == Pipeline::Input::CharacterMeshes) {
+                if (Pipeline::UsesCharacterVertices(pass.input)) {
                     if (frame.character_refs.empty()) continue;
-                    SYMOCRAFT_D3D12_REGION(commands, pass.name.c_str());
+                    const auto matches = [&](const auto& character) {
+                        const bool lit = character.scene_lighting && !character.screen_space;
+                        return pass.input == Pipeline::Input::CharacterMeshes ||
+                               (pass.input == Pipeline::Input::WorldCharacters) == lit;
+                    };
+                    SYMOCRAFT_D3D12_REGION_IF(commands, pass.name.c_str(),
+                        std::any_of(input.characters.begin(), input.characters.end(), matches));
                     commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     for (std::size_t draw = 0; draw < frame.character_refs.size(); ++draw) {
+                        const auto& character = input.characters[draw];
+                        if (!matches(character)) continue;
                         const auto& mesh = *frame.character_refs[draw];
                         if (!mesh.vertices) continue;
+                        if (pass.input == Pipeline::Input::WorldCharacters) {
+                            // Both light and camera passes use the same posed part. Pack its affine
+                            // rows into c6-c8 in place of the camera rays used by other passes.
+                            const auto rows = glm::transpose(character.object_transform);
+                            commands->SetGraphicsRoot32BitConstants(0, 12, glm::value_ptr(rows), 24);
+                        }
                         const D3D12_VERTEX_BUFFER_VIEW vertices{mesh.buffer->GetGPUVirtualAddress(), mesh.bytes, sizeof(CharacterVertex)};
                         commands->SetGraphicsRoot32BitConstants(0, 16, glm::value_ptr(character_transforms[draw]), 0);
                         commands->IASetVertexBuffers(0, 1, &vertices);

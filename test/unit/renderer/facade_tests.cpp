@@ -272,12 +272,16 @@ namespace {
                 "character input must be copied at resource acceptance");
         ExpectCategory(RenderErrorCategory::InvalidHandle, [&] { second.state->DestroyCharacterMesh(handle); },
                        "foreign character handle");
-        const std::array draws{CharacterDraw{handle}, CharacterDraw{handle}};
+        std::array draws{CharacterDraw{handle}, CharacterDraw{handle}};
+        draws[0].scene_lighting = true;
         auto frame = Frame(0); frame.characters = draws;
         first.state->Render(frame);
         Require(first.calls->last_frame.characters.size() == 2 &&
                 first.calls->last_frame.characters[0].data == first.calls->last_frame.characters[1].data,
                 "multiple characters must share one immutable model");
+        Require(first.calls->last_frame.characters[0].scene_lighting &&
+                !first.calls->last_frame.characters[1].scene_lighting,
+                "shared geometry must preserve each draw's lighting mode");
         const auto retained = first.calls->last_frame.characters[0].data;
         first.state->DestroyCharacterMesh(handle);
         Require(retained->vertices[0].position.x == 0,

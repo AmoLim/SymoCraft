@@ -374,7 +374,7 @@ namespace SymoCraft::Application {
         auto prepared = PrepareWorld(std::move(definition), options, state.npc_config.IsDefined() ? &state.npc_config : nullptr);
         state.AssembleRun(prepared);
         if (state.npc_config.IsDefined()) {
-            state.renderer->LoadCharacter("human", Assets::Resolve("characters/human.glb"));
+            state.renderer->LoadCharacter("human", Assets::Resolve("characters/Bracken.glb"), true);
             state.renderer->LoadCharacter("zombie", Assets::Resolve("characters/zombie.glb"));
         }
         const auto& transform = state.run->registry->GetComponent<Transform>(state.run->player);

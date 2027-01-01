@@ -43,7 +43,8 @@ struct PipelineSet {
 
 // Slot 0 exposes b0 to both stages: MVP (c0-c3), eye (c4), time (c5.x),
 // view-ray right/up/forward (c6-c8), then pipeline-defined constants (c9-c14).
-// Slot 1 is the atlas, and slot 2 is an optional auxiliary color input.
+// WorldCharacters uses c6-c8 for the three affine object-to-world rows.
+// The optional atlas and auxiliary tables follow the constants, in that order.
 PipelineSet CreatePipelines(ID3D12Device* device,
                             const std::filesystem::path& shader_root,
                             DXGI_FORMAT color_format, DXGI_FORMAT depth_format,

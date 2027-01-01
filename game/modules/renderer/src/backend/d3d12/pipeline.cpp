@@ -317,7 +317,7 @@ PipelineSet CreatePipelines(ID3D12Device* device,
         if (lines) {
             descriptor.InputLayout = {selection_input.data(), static_cast<UINT>(selection_input.size())};
             descriptor.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
-        } else if (pass.input == Pipeline::Input::CharacterMeshes) {
+        } else if (Pipeline::UsesCharacterVertices(pass.input)) {
             descriptor.InputLayout = {character_input.data(), static_cast<UINT>(character_input.size())};
         } else if (pass.input == Pipeline::Input::SceneMeshes) {
             descriptor.InputLayout = {mesh_input.data(), static_cast<UINT>(mesh_input.size())};
@@ -331,7 +331,7 @@ PipelineSet CreatePipelines(ID3D12Device* device,
         auto& native = pipelines.passes.emplace_back(DrawPass{pass.name, pass.input, pass.binding, pass.target,
             pass.blend != Pipeline::Blend::Opaque, Pipeline::UsesFrameSnapshots(pass.binding) ? 2u : 0u, signature, {}});
         CheckNative(device->CreateGraphicsPipelineState(&descriptor, IID_PPV_ARGS(&native.state)), device,
-                    pass.input == Pipeline::Input::CharacterMeshes ? "CreateGraphicsPipelineState(character)" :
+                    Pipeline::UsesCharacterVertices(pass.input) ? "CreateGraphicsPipelineState(character)" :
                     lines ? "CreateGraphicsPipelineState(selection)" : pass.input == Pipeline::Input::SceneMeshes ?
                         "CreateGraphicsPipelineState(mesh)" : "CreateGraphicsPipelineState(fullscreen)",
                     "Pass: " + pass.name + "\nVS: " + PathText(vertex_path) + "\nPS: " + PathText(pixel_path));
