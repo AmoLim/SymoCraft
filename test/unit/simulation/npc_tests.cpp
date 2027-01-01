@@ -36,13 +36,14 @@ namespace {
         std::unique_ptr<World::VoxelWorld> world;
         std::unique_ptr<SimulationSession> session;
         explicit Fixture(const World::BlockDefinition& definition, DropSettings settings = {},
-                         InventoryConfig config = rules, PlayerPose pose = {{-2.5f, 200.9f, .5f}, 0, -20}) {
+                         InventoryConfig config = rules, PlayerPose pose = {{-2.5f, 200.9f, .5f}, 0, -20},
+                         std::span<const ContentDocument> docs = {}) {
             Register(registry);
             world = World::VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
             for (int x = -6; x <= 6; ++x) for (int z = -6; z <= 6; ++z)
                 world->TryEdit({World::EditOperation::Set, {x, 199, z}, 5});
             world->TryEdit({World::EditOperation::Set, {0, 200, 0}, 6});
-            session = SimulationSession::Create(registry, *world, pose, std::move(config), settings);
+            session = SimulationSession::Create(registry, *world, pose, std::move(config), settings, docs);
         }
         ECS::EntityId Add(std::uint64_t key = 1, glm::vec3 position = {-.5f, 200.9f, .5f}, NpcKind kind = NpcKind::Human,
                           std::vector<ItemAmount> stock = {}) {
@@ -147,6 +148,109 @@ namespace {
         const auto canopy = tree.session->Drops();
         Require(canopy.size()==3 && canopy.back().item==ItemAmount{"oak_seed",1} &&
                 canopy.back().position==glm::vec3(leaf)+.5f,"Seed was not published at its original leaf");
+    }
+
+    void DescriptionIsolation(std::string text, const World::BlockDefinition& direct) {
+        const std::string inline_drop = "drops: [{item: wood, count: 2}]";
+        text.replace(text.find(inline_drop), inline_drop.size(), "loot_table: timber");
+        const auto named = World::BlockDefinition::FromConfig(text);
+        const PlayerPose pose{{-2.5f, 200.9f, .5f}, 0, -20};
+        std::string raw = R"(
+loot_tables:
+  - id: timber
+    pools: [{entries: [{item: wood, count: 2}]}]
+  - id: foliage
+    pools:
+      - entries: [{item: oak_leaves}]
+      - condition: original_tree_leaf
+        entries: [{item: oak_seed, weight: 1}, {empty: true, weight: 19}]
+  - id: additional
+    pools: [{entries: [{item: fruit, count: 3}]}]
+bindings:
+  - {target: oak_leaves, loot_table: foliage}
+  - {target: oak_log, loot_table: additional, mode: append}
+)";
+        const World::BlockCoord leaf{0,201,0}, replaced{1,201,0}, placed{2,201,0};
+        const World::BlockCoord neighbor{3,200,0}, neighbor_leaf{3,201,0};
+        for (unsigned weight : {1, 2}) {
+            raw.replace(raw.find("weight: ") + 8, 1, std::to_string(weight));
+            const std::array docs{ContentDocument{"trees.yaml", Data::LoadYaml(raw)}};
+            for (const auto* definition : {&direct, &named}) {
+                Fixture npc(*definition, {}, rules, pose, docs);
+                NpcConfig worker;
+                worker.order_key = 1;
+                worker.efficiency = 2;
+                worker.position = {-.5f, 200.9f, .5f};
+                const auto actor = npc.session->AddNpc(worker);
+                npc.session->StartHarvest(actor, origin);
+                Require(npc.session->InspectNpc(actor).action.duration_seconds == .25, "Altered harvest efficiency");
+                const auto frame = npc.Ready(actor);
+                npc.session->CommitFrame(*npc.world, frame);
+                Throws<Rejected>([&]{ npc.session->CommitFrame(*npc.world, frame); });
+                const auto piles = npc.session->Drops();
+                Require(piles.size() == 1 && piles[0].item == ItemAmount{"wood",2}, "Unexpected table execution");
+                npc.WaitForPickup();
+                Require(npc.session->ItemCount(actor, "wood") == 2 && npc.session->Drops().empty(), "Pickup changed");
+
+                Fixture f(*definition, {true,{{6,{"fruit",3}}}}, rules, pose, docs);
+                auto set = [&](World::BlockCoord p, World::BlockId id) {
+                    f.world->TryEdit({World::EditOperation::Set, p, id});
+                };
+                set(leaf,7); set(placed,7); set(replaced,7); set(neighbor,6); set(neighbor_leaf,7);
+                f.world->RegisterTree(origin, std::array{origin,leaf});
+                f.world->RegisterTree(neighbor, std::array{neighbor,neighbor_leaf,replaced});
+                f.world->TryEdit({World::EditOperation::Remove,replaced});
+                set(replaced,7);
+                const auto before = f.session->InspectInventory(f.session->PlayerEntity());
+                for (int i = 0; i < 3; ++i) {
+                    const auto& pool = f.session->Content().products.at(7).base.at(1);
+                    Require(pool.original_tree_leaf && pool.total_weight == weight + 19, "Lost leaf eligibility");
+                }
+                Require(f.session->Drops().empty() && f.session->InspectInventory(before.actor) == before,
+                        "Reading a table changed game state");
+                f.Break();
+                const auto canopy = f.session->Drops();
+                Require(canopy.size() == 4 && canopy[0].item == ItemAmount{"wood",2} &&
+                        canopy[1].item == ItemAmount{"fruit",3} && canopy[2].item == ItemAmount{"oak_leaves",1} &&
+                        canopy[3].item == ItemAmount{"oak_seed",1} && canopy[3].position == glm::vec3(leaf)+.5f,
+                        "Extra pool executed or tree drops changed");
+                Require(f.world->QueryBlock(leaf).block.block_id == 1, "Original leaf not cleared");
+                for (const auto p : {placed, replaced, neighbor_leaf}) {
+                    const auto plan = f.world->PlanRemoval(*f.world->CaptureTarget(p));
+                    Require(plan.size() == 1 && plan[0].target.block_id == 7 &&
+                            (p == neighbor_leaf || !plan[0].seed), "Tree membership leaked");
+                }
+            }
+            for (bool original : {false,true}) {
+                Fixture manual(named, {}, rules, pose, docs);
+                manual.world->TryEdit({World::EditOperation::Set,origin,7});
+                if (original) {
+                    manual.world->TryEdit({World::EditOperation::Set,neighbor,6});
+                    manual.world->RegisterTree(neighbor,std::array{neighbor,origin});
+                }
+                manual.Break();
+                const auto drops = manual.session->Drops();
+                Require(drops.size() == (original ? 2u : 1u) && drops.front().item == ItemAmount{"oak_leaves",1} &&
+                        (!original || drops.back().item == ItemAmount{"oak_seed",1}), "Manual leaf drop changed");
+            }
+        }
+        for (const std::string pools : {"[{entries: [{item: wood}, {empty: true}]}]",
+                 "[{entries: [{item: wood, count: {min: 1, max: 2}}]}]",
+                 "[{entries: [{item: wood}]}, {entries: [{item: stick}]}]"}) {
+            const std::array docs{ContentDocument{"valid.yaml", Data::LoadYaml("loot_tables: [{id: timber, pools: " + pools + "}]")}};
+            ECS::Registry registry;
+            Register(registry);
+            const auto world = World::VoxelWorld::Create(named, {424242, 2, false}, nullptr, true);
+            const auto only_data = SimulationSession::Create(registry, *world, pose, rules, {}, docs);
+            Require(only_data->Content().tables.contains("timber"), "Disabled drops rejected valid content");
+            try { Fixture unsupported(named, {}, rules, pose, docs); }
+            catch (const Rejected& error) {
+                Require(std::string_view(error.what()).find("fixed harvest product") != std::string_view::npos,
+                        "Missing compatibility diagnostic");
+                continue;
+            }
+            throw std::runtime_error("Ambiguous or variable harvest product silently accepted");
+        }
     }
 
     void CommitFaults(const World::BlockDefinition& definition) {
@@ -613,14 +717,17 @@ void operator delete[](void* value,std::size_t) noexcept { std::free(value); }
 int main(int argc,char** argv) {
     try {
         Require(argc==2,"Expected block definition path");
-        rules = InventoryConfig::FromDocument(Data::LoadYamlFile(std::filesystem::path(argv[1]).parent_path() / "inventory.yaml"));
+        const auto configs = std::filesystem::path(argv[1]).parent_path();
+        rules = InventoryConfig::FromDocuments(Data::LoadYamlFile(configs / "inventory.yaml"),
+                                                Data::LoadYamlFile(configs / "items.yaml"));
         std::ifstream file(argv[1],std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(file)),{});
         const auto place=text.find("oak_log:");
         Require(place!=std::string::npos,"Missing oak log fixture");
-        text.insert(place+8,"\n  harvest: {seconds: 0.5, resource: wood, quantity: 2}");
+        text.insert(place+8,"\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]");
         const auto definition=World::BlockDefinition::FromConfig(text);
         DropAssembly(definition);
+        DescriptionIsolation(text, definition);
         CommitFaults(definition);
         Falling(definition);
         Sharing(definition);

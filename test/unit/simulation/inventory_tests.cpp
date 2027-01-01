@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <symocraft/simulation/session.h>
 #include <symocraft/simulation/component.h>
+#include <symocraft/foundation/document_io.h>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -25,14 +26,14 @@ namespace {
         ECS::Registry registry;
         std::unique_ptr<SimulationSession> session;
         ECS::EntityId player;
-        Fixture(World::VoxelWorld& world, InventoryConfig config) {
+        Fixture(World::VoxelWorld& world, InventoryConfig config, std::span<const ContentDocument> docs = {}) {
             registry.RegisterComponent<Transform>("Transform");
             registry.RegisterComponent<PhysicsStepOrder>("PhysicsStepOrder");
             registry.RegisterComponent<Physics::RigidBody>("RigidBody");
             registry.RegisterComponent<Physics::HitBox>("HitBox");
             registry.RegisterComponent<Character::CharacterComponent>("Character");
             registry.RegisterComponent<Character::PlayerComponent>("Player");
-            session = SimulationSession::Create(registry, world, {}, std::move(config));
+            session = SimulationSession::Create(registry, world, {}, std::move(config), {}, docs);
             player = session->PlayerEntity();
         }
         InventorySnapshot Read() const { return session->InspectInventory(player); }
@@ -141,6 +142,10 @@ namespace {
         f.Edit(equip({0,1}, back));
         f.Edit(equip({1,0}, back));
         CHECK(f.Read().player->equipment[0] == "small" && f.Read().stock.Count("bag") == 1);
+        const auto worn = f.Read().player;
+        f.Edit({EditKind::Organize});
+        CHECK(worn->equipment == f.Read().player->equipment && worn->bindings == f.Read().player->bindings &&
+              worn->selected == f.Read().player->selected);
     }
 
     void Layout(World::VoxelWorld& world) {
@@ -209,6 +214,41 @@ namespace {
         CHECK(full.Put({{"board", 11}}) == Error::None);
     }
 
+    void TagIndependence(World::VoxelWorld& world) {
+        auto config = Config();
+        config.columns = 6;
+        config.items.push_back({"apple", 1, 1, 4});
+        config.initial_player = {{"seed", 2}, {"fruit", 1}, {"board", 1}};
+        config.initial_bindings = {"fruit", "seed"};
+        std::vector<ContentDocument> docs{{"test.yaml", Data::LoadYaml(R"(
+item_tags:
+  - {id: supplies, members: [seed, apple]}
+  - {id: food, members: ["#supplies"]}
+)")}};
+        Fixture plain(world, config), tagged(world, config, docs);
+        CHECK(!plain.session->Content().item_tags.Exists("food"));
+        CHECK(tagged.session->Content().item_tags.TagsOf("apple").size() == 2);
+        for (auto* fixture : {&plain, &tagged}) {
+            CHECK(fixture->Put({{"apple", 2}}) == Error::None);
+            CHECK(fixture->Put({{"apple", 1}}, Transfer::Take) == Error::None);
+            const auto before = fixture->Read();
+            fixture->Edit({EditKind::Organize});
+            const auto after = fixture->Read();
+            CHECK(before.player->bindings == after.player->bindings);
+            const auto& stacks = after.player->stacks;
+            CHECK(stacks.size() == 4 && stacks[0].item.id == "board" && stacks[1].item.id == "apple" &&
+                  stacks[2].item.id == "fruit" && stacks[3].item.id == "seed");
+        }
+        CHECK(plain.Read().player == tagged.Read().player);
+        const auto snapshot = tagged.Read();
+        docs[0].data = Data::LoadYaml("item_tags: [{id: food, members: [missing]}]");
+        Rejects([&]{ Fixture bad(world, config, docs); });
+        docs[0].data = Data::LoadYaml("item_tags: [{id: food, members: [fruit]}]");
+        Fixture reopened(world, config, docs);
+        CHECK(!reopened.session->Content().item_tags.Contains("food", "apple"));
+        CHECK(tagged.session->Content().item_tags.Contains("food", "apple") && snapshot == tagged.Read());
+    }
+
     void Isolation(World::VoxelWorld& world) {
         auto c = Config();
         c.initial_player = {{"seed", 3}};
@@ -267,6 +307,7 @@ int main(int argc, char** argv) {
         auto world = SymoCraft::World::VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
         Batches(*world);
         Isolation(*world);
+        TagIndependence(*world);
         Layout(*world);
         Equipment(*world);
         return 0;

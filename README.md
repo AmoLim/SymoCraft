@@ -54,6 +54,35 @@ NPC 采集演示使用 `./out/build/msvc51-sdk28000-debug/bin/SymoCraft.exe --np
 
 W / A / S / D 移动，左 Shift 奔跑，鼠标转动视角，滚轮调整视野，Space 接地跳跃；鼠标左键破坏、右键放置，Q / E 选择方块，Esc 退出。按住 Caps Lock 启用无重力、无碰撞调试模式，配合左 Ctrl 下降。
 
+## 物品、方块与标签
+
+在 [items.yaml](assets/configs/items.yaml) 定义物品尺寸、旋转、堆叠与装备属性。在 [inventory.yaml](assets/configs/inventory.yaml) 设置背包容量、初始库存和快捷格。物品不再接受 `category`。一键整理先合并同种物品，再按面积降序、物品 ID 升序排放，标签不参与排序。
+
+[blockFormats.yaml](assets/configs/blockFormats.yaml) 定义共用方块。[npc_blocks.yaml](assets/configs/npc_blocks.yaml) 只在 NPC 场景中加载。用正数 `break_time` 指定 NPC 的基础采集秒数，实际耗时再除以采集效率。省略此字段的方块不能作为耗时采集目标。旧 `harvest` 配置已停用。
+
+在 [content](assets/configs/content/) 目录直接新增 `.yaml` 文件，重新构建后重开游戏。运行时从程序旁的 `assets/configs/content/` 读取片段。共用文件只能引用普通场景也有的定义。两个标签域互相独立，同域同名标签追加成员。用加引号的 `"#标签名"` 引用同域标签，允许前向引用，禁止循环。以下示例向已有物品标签追加成员，并给方块标签绑定一张示例表。
+
+```yaml
+item_tags:
+  - {id: fuel, members: ["#logs", wood]}
+block_tags:
+  - {id: foliage, members: ["#leaves"]}
+loot_tables:
+  - id: example:foliage
+    pools:
+      - entries: [{item: oak_leaves}]
+      - condition: original_tree_leaf
+        entries: [{item: oak_seed, weight: 1}, {empty: true, weight: 19}]
+bindings:
+  - {target: "#foliage", loot_table: example:foliage}
+```
+
+每个方块分别描述各个独立池，池内候选互斥。权重为正整数，省略时为 1。上例第二池只描述原叶资格，树种占 1/20，空结果占 19/20。玩家放置或原位替换的树叶不属于原叶。
+
+- 方块内可以引用 `loot_table: example:foliage`，也可以直接写 `drops: [stone]` 或 `drops: [{item: stick, count: {min: 1, max: 2}, weight: 1, empty_weight: 9}]`。二者互斥。内联每项独立成池，默认数量为 1。
+- 具体方块的基础规则优先于标签默认值。`drops: []` 屏蔽默认值。多个不同默认表同时命中且没有具体规则时会报错。在绑定中写 `mode: append` 可追加独立池。
+- **当前生效范围**仅包括内容装配、校验和旧采集玩法所需的固定主产物。可采资源必须有唯一无条件、必得且数量固定的基础产物，例如 `harvest_log` 的 `wood` 两件。普通材料仍走同名映射。新表不执行抽样，示例权重不会改变当前树种产量。自动清叶、原有树种预选、额外产物与拾取保持原规则。
+
 ## 工具与验证边界
 
 普通 Debug/Release 默认关闭 Tracy 和额外 GPU 注释。`windows-profiling` 保留 Release 优化并生成匹配 PDB；Viewer 与 client 使用同版 Tracy 0.14.1。RenderDoc 为外部工具，不随游戏部署。CPU Present 等待不代表 GPU 执行时间，工具轨迹与旧 CSV 预算不直接等价。

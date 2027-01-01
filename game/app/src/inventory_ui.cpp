@@ -9,7 +9,12 @@
 namespace SymoCraft::Application::Detail {
     using namespace Simulation;
     InventoryConfig ReadInventoryConfig() {
-        return InventoryConfig::FromDocument(Data::LoadYamlFile(Assets::Resolve("configs/inventory.yaml")));
+        try {
+            return InventoryConfig::FromDocuments(Data::LoadYamlFile(Assets::Resolve("configs/inventory.yaml")),
+                                                  Data::LoadYamlFile(Assets::Resolve("configs/items.yaml")));
+        } catch (const std::exception& error) {
+            throw std::runtime_error(std::string("configs/inventory.yaml + configs/items.yaml: ") + error.what());
+        }
     }
 
     InventoryLayout::InventoryLayout(int width, int height, const PlayerInventory& player) {

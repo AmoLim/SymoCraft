@@ -105,8 +105,9 @@ int main(int argc, char** argv) {
         const std::string text((std::istreambuf_iterator<char>(file)),{});
         const auto definition = SymoCraft::World::BlockDefinition::FromConfig(text);
         auto world = SymoCraft::World::VoxelWorld::Create(definition,{424242,2,false},nullptr,true);
-        Test(*world,SymoCraft::Simulation::InventoryConfig::FromDocument(SymoCraft::Data::LoadYamlFile(
-            std::filesystem::path(argv[1]).parent_path() / "inventory.yaml")));
+        const auto configs = std::filesystem::path(argv[1]).parent_path();
+        Test(*world, SymoCraft::Simulation::InventoryConfig::FromDocuments(
+            SymoCraft::Data::LoadYamlFile(configs / "inventory.yaml"), SymoCraft::Data::LoadYamlFile(configs / "items.yaml")));
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

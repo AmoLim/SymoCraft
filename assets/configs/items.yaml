@@ -1,0 +1,20 @@
+items:
+  - {id: seed, width: 1, height: 1, limit: 16, rotate: false}
+  - {id: fruit, width: 1, height: 1, limit: 12, rotate: false}
+  - {id: stick, width: 2, height: 1, limit: 16, rotate: true}
+  - {id: plank, width: 2, height: 1, limit: 8, rotate: true}
+  - {id: chest, width: 2, height: 2, limit: 1, rotate: false}
+  - {id: furnace, width: 2, height: 2, limit: 1, rotate: false}
+  - {id: pack, width: 2, height: 2, limit: 1, rotate: false, slot: back, extra_rows: 2}
+  - {id: belt, width: 2, height: 1, limit: 1, rotate: true, slot: waist, extra_slots: 2}
+  - {id: grass_block, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: sand, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: dirt, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: stone, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_log, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_leaves, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_planks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: birch_planks, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: cobblestone, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: wood, width: 1, height: 1, limit: 32, rotate: false}
+  - {id: oak_seed, width: 1, height: 1, limit: 32, rotate: false}

@@ -148,15 +148,14 @@ namespace SymoCraft::Simulation::Detail {
         action.target = position;
         auto token = world_.CaptureHarvestTarget(position);
         auto definition = token ? world_.DescribeBlock(token->block_id) : std::nullopt;
-        if (!definition || !definition->harvest) {
+        if (!definition || !definition->break_time) {
             Stop(entity, npc, token ? ActionFailure::Unharvestable : ActionFailure::InvalidTarget);
             action.phase = ActionPhase::Failed;
             action.failure = npc.action.failure;
             npc.action = action;
             return next_action_++;
         }
-        const auto& rule = *definition->harvest;
-        action.duration_seconds = rule.base_seconds / npc.config.efficiency;
+        action.duration_seconds = *definition->break_time / npc.config.efficiency;
         if (!std::isfinite(action.duration_seconds) || action.duration_seconds <= 0)
             throw Rejected("StartHarvest: effective duration must be finite and positive");
         const auto origin = registry_.GetComponent<Transform>(entity).position;

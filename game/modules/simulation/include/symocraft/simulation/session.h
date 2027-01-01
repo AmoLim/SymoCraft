@@ -4,6 +4,7 @@
 #include <symocraft/simulation/player.h>
 #include <symocraft/simulation/npc.h>
 #include <symocraft/simulation/inventory.h>
+#include <symocraft/simulation/content.h>
 #include <symocraft/world/world.h>
 #include <cstdint>
 #include <memory>
@@ -88,7 +89,7 @@ namespace SymoCraft::Simulation {
     public:
         static std::unique_ptr<SimulationSession> Create(ECS::Registry& registry,
             const World::VoxelWorld& world, PlayerPose initial = {}, InventoryConfig inventory = {},
-            std::optional<DropSettings> drops = {});
+            std::optional<DropSettings> drops = {}, std::span<const ContentDocument> content = {});
         ~SimulationSession();
         SimulationSession(const SimulationSession&) = delete;
         SimulationSession& operator=(const SimulationSession&) = delete;
@@ -99,6 +100,7 @@ namespace SymoCraft::Simulation {
         SessionState State() const noexcept;
         PlayerView View() const;
         ECS::EntityId PlayerEntity() const noexcept;
+        const ContentDefinitions& Content() const noexcept;
         const InventoryConfig& InventoryRules() const noexcept;
         InventoryVersion VersionOf(ECS::EntityId actor) const;
         InventorySnapshot InspectInventory(ECS::EntityId actor) const;

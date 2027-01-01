@@ -4,12 +4,73 @@
 #include <array>
 #include <limits>
 #include <cmath>
+#include <map>
+#include <set>
+#include <charconv>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace SymoCraft::World {
+    namespace {
+        std::uint64_t Positive(const YAML::Node& value, const std::string& field) {
+            if (!value.IsScalar() || value.Tag() == "!" || value.Tag() == "tag:yaml.org,2002:str")
+                throw std::runtime_error(field + " must be a positive integer");
+            const auto& text = value.Scalar();
+            std::uint64_t number{};
+            const auto end = text.data() + text.size();
+            const auto result = std::from_chars(text.data(), end, number);
+            if (result.ec != std::errc{} || result.ptr != end || !number)
+                throw std::runtime_error(field + " must be a positive integer");
+            return number;
+        }
+
+        std::optional<BlockLoot> ReadLoot(const YAML::Node& node, const std::string& name) {
+            const auto drops = node["drops"], table = node["loot_table"];
+            if (!drops && !table) return std::nullopt;
+            BlockLoot result;
+            if (table) {
+                if (drops || !table.IsScalar() || table.Scalar().empty())
+                    throw std::runtime_error(name + ": expected loot_table or drops, not both");
+                result.table = table.Scalar();
+                return result;
+            }
+            if (!drops.IsSequence()) throw std::runtime_error(name + ": drops must be a sequence");
+            for (const YAML::Node& entry : drops) {
+                const auto where = name + ".drops[" + std::to_string(result.drops.size()) + "]";
+                if (entry.IsScalar() && !entry.Scalar().empty()) {
+                    result.drops.push_back({entry.Scalar()});
+                    continue;
+                }
+                if (!entry.IsMap() || !entry["item"].IsScalar() || entry["item"].Scalar().empty())
+                    throw std::runtime_error(where + ": expected item");
+                std::set<std::string> fields;
+                for (const auto& pair : entry) {
+                    const auto key = pair.first.Scalar();
+                    if (!fields.insert(key).second) throw std::runtime_error(where + ": duplicate field " + key);
+                    if (key != "item" && key != "count" && key != "weight" && key != "empty_weight")
+                        throw std::runtime_error(where + ": unknown field " + key);
+                }
+                InlineDrop drop{entry["item"].Scalar()};
+                if (const auto count = entry["count"]) {
+                    if (count.IsMap()) {
+                        if (count.size() != 2 || !count["min"] || !count["max"])
+                            throw std::runtime_error(where + ": count requires min and max");
+                        drop.minimum = Positive(count["min"], where + ".count.min");
+                        drop.maximum = Positive(count["max"], where + ".count.max");
+                        if (drop.minimum > drop.maximum) throw std::runtime_error(where + ": inverted count range");
+                    } else drop.minimum = drop.maximum = Positive(count, where + ".count");
+                }
+                if (entry["weight"]) drop.weight = Positive(entry["weight"], where + ".weight");
+                if (entry["empty_weight"]) drop.empty_weight = Positive(entry["empty_weight"], where + ".empty_weight");
+                result.drops.push_back(std::move(drop));
+            }
+            return result;
+        }
+    }
+
     struct BlockDefinition::Storage {
+        std::map<BlockId, BlockLoot> loot;
         std::vector<std::pair<BlockId, BlockDefinitionEntry>> rules;
         std::vector<std::pair<std::string, BlockId>> names;
     };
@@ -26,6 +87,12 @@ namespace SymoCraft::World {
             storage_.swap(copy.storage_);
         }
         return *this;
+    }
+    std::optional<BlockLoot> BlockDefinition::LootDeclaration(BlockId id) const {
+        if (!storage_) return std::nullopt;
+        const auto it = storage_->loot.find(id);
+        if (it == storage_->loot.end()) return std::nullopt;
+        return it->second;
     }
     std::optional<BlockDefinitionEntry> BlockDefinition::Find(BlockId id) const
     {
@@ -55,6 +122,10 @@ namespace SymoCraft::World {
                 const auto name = block.first.as<std::string>();
                 const auto node = block.second;
                 if (name.empty() || !node.IsMap()) throw std::runtime_error("Invalid block entry: " + name);
+                std::set<std::string> fields;
+                for (const auto& pair : node)
+                    if (!fields.insert(pair.first.Scalar()).second)
+                        throw std::runtime_error(name + ": duplicate field " + pair.first.Scalar());
                 const auto id = node["id"].as<int>();
                 if (id <= 0 || id > std::numeric_limits<BlockId>::max())
                     throw std::runtime_error("Invalid block id for " + name);
@@ -73,19 +144,16 @@ namespace SymoCraft::World {
                     node["isBlendable"].IsDefined() && node["isBlendable"].as<bool>(),
                     node["isLightSource"].IsDefined() && node["isLightSource"].as<bool>(),
                     node["light_level"].IsDefined() ? node["light_level"].as<int16>() : int16{0}};
-                if (const auto harvest = node["harvest"]; harvest.IsDefined()) {
-                    if (!harvest.IsMap()) throw std::runtime_error("Invalid harvest rule: " + name);
-                    const auto seconds = harvest["seconds"].as<double>();
-                    const auto resource = harvest["resource"].as<std::string>();
-                    const auto quantity_text = harvest["quantity"].as<std::string>();
-                    if (!std::isfinite(seconds) || seconds <= 0 || resource.empty() ||
-                        quantity_text.empty() || quantity_text.find_first_not_of("0123456789") != std::string::npos)
-                        throw std::runtime_error("Invalid harvest parameters: " + name);
-                    const auto quantity = harvest["quantity"].as<std::uint64_t>();
-                    if (quantity == 0 || id == 1)
-                        throw std::runtime_error("Invalid harvest yield: " + name);
-                    entry.harvest = HarvestRule{seconds, resource, quantity};
+                if (node["harvest"])
+                    throw std::runtime_error(name + ": harvest retired, use break_time and drops or loot_table");
+                if (const auto time = node["break_time"]) {
+                    const double seconds = time.as<double>(0.0);
+                    if (id == 1 || !std::isfinite(seconds) || seconds <= 0)
+                        throw std::runtime_error(name + ": invalid break_time");
+                    entry.break_time = seconds;
                 }
+                if (auto loot = ReadLoot(node, name))
+                    storage->loot.emplace(static_cast<BlockId>(id), std::move(*loot));
                 storage->rules.emplace_back(static_cast<BlockId>(id), entry);
                 storage->names.emplace_back(name, static_cast<BlockId>(id));
             }

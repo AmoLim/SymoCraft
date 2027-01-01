@@ -9,6 +9,17 @@
 
 namespace SymoCraft::Simulation {
     namespace {
+        const Data::Value::Sequence& Sequence(const Data::Value& data, std::string_view name) {
+            const auto* list = std::get_if<Data::Value::Sequence>(&data[name].storage());
+            if (!list) throw std::invalid_argument("Expected inventory list: " + std::string(name));
+            return *list;
+        }
+        void RejectCategory(const Data::Value& item) {
+            if (!item.IsMap()) throw std::invalid_argument("Expected item definition");
+            for (const auto& [key, value] : std::get<Data::Value::Mapping>(item.storage()))
+                if (key == "category")
+                    throw std::invalid_argument("Item " + item["id"].as<std::string>() + ": category retired, use item_tags");
+        }
         int Number(const Data::Value& node, std::string_view name) {
             const auto& value = node[name].storage();
             if (auto n = std::get_if<std::uint64_t>(&value); n && *n <= INT_MAX) return static_cast<int>(*n);
@@ -16,16 +27,20 @@ namespace SymoCraft::Simulation {
             throw std::invalid_argument("Invalid inventory number: " + std::string(name));
         }
     }
-    InventoryConfig InventoryConfig::FromDocument(const Data::Value& data) {
+    InventoryConfig InventoryConfig::FromDocuments(const Data::Value& data, const Data::Value& catalogue) {
         InventoryConfig config;
         config.columns = Number(data, "columns");
         config.rows = Number(data, "rows");
         config.hotbar_slots = Number(data, "hotbar_slots");
         config.npc_cells = Number(data, "npc_cells");
-        for (const auto& node : std::get<Data::Value::Sequence>(data["items"].storage())) {
+        if (data["items"]) {
+            for (const auto& node : Sequence(data, "items")) RejectCategory(node);
+            throw std::invalid_argument("Move inventory.yaml item definitions to items.yaml");
+        }
+        for (const auto& node : Sequence(catalogue, "items")) {
+            RejectCategory(node);
             ItemDefinition item;
             item.id = node["id"].as<std::string>();
-            item.category = node["category"].as<std::string>();
             item.width = Number(node, "width");
             item.height = Number(node, "height");
             item.stack_limit = Number(node, "limit");
@@ -40,9 +55,9 @@ namespace SymoCraft::Simulation {
             if (node["extra_slots"]) item.extra_slots = Number(node, "extra_slots");
             config.items.push_back(std::move(item));
         }
-        for (const auto& node : std::get<Data::Value::Sequence>(data["initial"].storage()))
+        for (const auto& node : Sequence(data, "initial"))
             config.initial_player.push_back({node["id"].as<std::string>(), static_cast<std::uint64_t>(Number(node, "count"))});
-        for (const auto& id : std::get<Data::Value::Sequence>(data["hotbar"].storage()))
+        for (const auto& id : Sequence(data, "hotbar"))
             config.initial_bindings.push_back(id.as<std::string>());
         return config;
     }
@@ -363,7 +378,7 @@ namespace SymoCraft::Simulation::Detail {
                 const auto& left = *config.Find(a.id);
                 const auto& right = *config.Find(b.id);
                 if (left.Area() != right.Area()) return left.Area() > right.Area();
-                return std::tie(left.category, left.id) < std::tie(right.category, right.id);
+                return left.id < right.id;
             });
             InventorySnapshot packed;
             packed.stock.cells = draft.stock.cells;

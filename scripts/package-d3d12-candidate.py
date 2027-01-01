@@ -32,7 +32,9 @@ ARTIFACT_PATHS = (
     "game/pipelines/default/cmake_install.cmake", "game/modules/renderer/cmake_install.cmake",
 )
 ASSETS = (
-    "configs/blockFormats.yaml", "configs/inventory.yaml", "shaders/vs_BlockShader.glsl", "shaders/fs_BlockShader.glsl",
+    "configs/blockFormats.yaml", "configs/inventory.yaml", "configs/items.yaml", "configs/npc_blocks.yaml",
+    "configs/content/items.yaml", "configs/content/blocks.yaml",
+    "shaders/vs_BlockShader.glsl", "shaders/fs_BlockShader.glsl",
     "shaders/vs_FrameShader.glsl", "shaders/fs_FrameShader.glsl", "textures/texture_atlas.png",
 )
 LICENSES = (
@@ -232,7 +234,9 @@ def package(build: Path, output: Path, cache: dict, tools: list[dict], artifacts
         if shader["path"].startswith("bin/assets/shaders/d3d12/"):
             assert_identity(output / shader["path"][4:], shader, "Installed pipeline asset")
     opengl = cache.get("SYMOCRAFT_RENDER_OPENGL", "ON") == "ON"
-    for asset in ASSETS:
+    fragments = (path.relative_to(ROOT / "assets").as_posix()
+                 for path in sorted((ROOT / "assets/configs/content").glob("*.yaml")) if path.is_file())
+    for asset in dict.fromkeys((*ASSETS, *fragments)):
         if not opengl and asset.endswith(".glsl"):
             continue
         assert_identity(output / "assets" / asset, file_identity(ROOT / "assets" / asset), "Installed game asset")

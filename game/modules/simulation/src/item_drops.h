@@ -9,7 +9,7 @@ namespace SymoCraft::Simulation::Detail {
     class DropRuntime {
     public:
         DropRuntime() = default;
-        DropRuntime(const World::VoxelWorld&, const InventoryConfig&, const DropSettings&);
+        DropRuntime(const World::VoxelWorld&, const InventoryConfig&, const DropSettings&, const ContentDefinitions&);
         bool Enabled() const noexcept { return !products_.empty(); }
         bool Empty() const noexcept { return piles_.empty(); }
         void BeginFrame() noexcept;
