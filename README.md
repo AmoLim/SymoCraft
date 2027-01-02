@@ -54,8 +54,8 @@ NPC 采集演示使用 `./out/build/msvc51-sdk28000-debug/bin/SymoCraft.exe --np
 
 普通游玩用 W / A / S / D 移动，左 Shift 奔跑，鼠标转动视角，Space 接地跳跃。按住 Caps Lock 启用无重力、无碰撞调试模式，配合左 Ctrl 下降。
 
-- 数字键 1–9 选择已解锁的快捷格，滚轮上滚选前一格，下滚选后一格。左键破坏，右键放置选中格的建材。开局按 3 可选中 7 块橡木板。放置成功才消耗一件，用尽后清空同类绑定。空格和非建材不能放置。Q / E 仅用于采集演示。
-- D3D12 和 Vulkan 下按 I 开关背包。悬停查看物品详情，左键拖动物品到快捷格进行绑定，拖动快捷格可交换或移到空格，在同一快捷格右键按下并松开可解绑。
+- 数字键 1–9 选择已解锁的快捷格，滚轮上滚选前一格，下滚选后一格。持续按住左键并瞄准同一格以破坏方块。松手、移开、放置、开包或失焦会取消进度。右键放置选中格的建材。开局按 3 可选中 7 块橡木板。放置成功才消耗一件，用尽后清空同类绑定。空格和非建材不能放置。Q / E 仅用于采集演示。
+- D3D12 和 Vulkan 下按 I 开关背包。悬停时只显示物品名称，左键拖动物品到快捷格进行绑定，拖动快捷格可交换或移到空格，在同一快捷格右键按下并松开可解绑。
 - 背包内左键拖动整堆或穿脱装备，右键拖动拆分并用滚轮调整数量，拖动时按 R 旋转允许旋转的物品。点击 SORT 整理。Esc 先关背包，背包关闭时退出。
 
 ## 物品、方块与标签
@@ -77,30 +77,59 @@ items:
 
 `block` 填具体的实心方块名，可以与物品 ID 不同。每个目标只能由一种物品声明，不接受标签、空气、水或装备的放置声明。未配置组件的物品可以绑定快捷栏，即使与方块同名也不能放置。成功放置只扣选中物品一件。橡木板用尽时，即使还有同属 `planks` 的白桦木板，也不会替代扣料。拆除产物由掉落规则决定。
 
-[blockFormats.yaml](assets/configs/blockFormats.yaml) 定义共用方块。[npc_blocks.yaml](assets/configs/npc_blocks.yaml) 只在 NPC 场景中加载。用正数 `break_time` 指定 NPC 的基础采集秒数，实际耗时再除以采集效率。省略此字段的方块不能作为耗时采集目标。旧 `harvest` 配置已停用。
+[blockFormats.yaml](assets/configs/blockFormats.yaml) 定义普通游戏和 NPC 场景共用的 11 种方块。两种场景每拆一格橡木原木都掉一件可放回的 `oak_log`。迁移旧配置时，把 `harvest_log` 和独立的 `wood` 物品引用改为 `oak_log`，保留物品标签 `#wood`。方块定义不再接受顶层 `break_time` 和 `harvest`。
 
-在 [content](assets/configs/content/) 目录直接新增 `.yaml` 文件，重新构建后重开游戏。运行时从程序旁的 `assets/configs/content/` 读取片段。共用文件只能引用普通场景也有的定义。两个标签域互相独立，同域同名标签追加成员。用加引号的 `"#标签名"` 引用同域标签，允许前向引用，禁止循环。以下示例向已有物品标签追加成员，并给方块标签绑定一张示例表。
+在 [content](assets/configs/content/) 目录加入或编辑 `.yaml` 文件，重新构建后重开游戏。运行时读取程序旁的 `assets/configs/content/`。同域同名标签追加成员，可嵌套及前向引用，禁止循环。标签定义写 ID，引用用带引号的 `"#标签名"`。下面摘录现有的[物品标签](assets/configs/content/items.yaml)和[方块组件](assets/configs/content/blocks.yaml)。
 
 ```yaml
 item_tags:
-  - {id: fuel, members: ["#logs", wood]}
+  - {id: pickaxes, members: []}
+  - {id: shovels, members: []}
 block_tags:
-  - {id: foliage, members: ["#leaves"]}
-loot_tables:
-  - id: example:foliage
-    pools:
-      - entries: [{item: oak_leaves}]
-      - condition: original_tree_leaf
-        entries: [{item: oak_seed, weight: 1}, {empty: true, weight: 19}]
-bindings:
-  - {target: "#foliage", loot_table: example:foliage}
+  - {id: stone, members: [stone, cobblestone]}
+  - {id: soil, members: [grass_block, dirt, sand]}
+block_components:
+  - target: "#stone"
+    components:
+      mineable: {hardness: 3.0, preferred_tool: "#pickaxes"}
+  - target: "#soil"
+    components:
+      mineable: {hardness: 0.5, preferred_tool: "#shovels"}
 ```
 
-每个方块分别描述各个独立池，池内候选互斥。权重为正整数，省略时为 1。上例第二池只描述原叶资格，树种占 1/20，空结果占 19/20。玩家放置或原位替换的树叶不属于原叶。
+- 默认的九种实心方块通过 `#soil`、`#stone`、`#logs`、`#planks` 和 `#leaves` 绑定 `mineable`。自定义 `target` 接受具体方块名或方块标签。具体声明整体覆盖标签默认组件。同级值冲突时须提供明确的覆盖。空气和静水不能绑定 `mineable`。
+- `hardness` 必须为有限正数。玩家和 NPC 都需要 `mineable` 才能主动破坏方块。所需有效秒数等于硬度除以角色效率。玩家效率为 1，NPC 抵达后开始计时。0.2 秒的编辑冷却单独计算。
+- 可选的 `preferred_tool` 只引用一个已注册的物品标签。当前 `#pickaxes`、`#axes`、`#shovels` 均为空组，用于声明偏好，徒手就能采集，暂不提供工具倍率。
 
-- 方块内可以引用 `loot_table: example:foliage`，也可以直接写 `drops: [stone]` 或 `drops: [{item: stick, count: {min: 1, max: 2}, weight: 1, empty_weight: 9}]`。二者互斥。内联每项独立成池，默认数量为 1。
-- 具体方块的基础规则优先于标签默认值。`drops: []` 屏蔽默认值。多个不同默认表同时命中且没有具体规则时会报错。在绑定中写 `mode: append` 可追加独立池。
-- **当前生效范围**仅包括内容装配、校验和旧采集玩法所需的固定主产物。可采资源必须有唯一无条件、必得且数量固定的基础产物，例如 `harvest_log` 的 `wood` 两件。普通材料仍走同名映射。新表不执行抽样，示例权重不会改变当前树种产量。自动清叶、原有树种预选、额外产物与拾取保持原规则。
+默认物品标签 `#wood` 包含 `#logs`、`#planks` 和 `stick`，`#fuel` 直接引用 `#wood`。旧配置中的 `#wooden_materials` 请改为 `#wood`。`#blocks` 也包含 `#logs` 和 `#planks`，不包含树枝。能否放置仍取决于 `block_placer`。
+
+`seed` 和 `oak_seed` 都只属于 `#seeds`。只匹配作物种子时用物品 ID `seed`。`#crops` 已注册，暂时留空，供后续种植产物使用。
+
+### 掉落池
+
+每次成功移除方块时，各适用池分别抽取一个结果。池内各项互斥，权重为正整数，省略时为 1。物品数量可以是正整数或包含两端的整数范围。以下是[默认橡树叶追加表](assets/configs/content/blocks.yaml)。
+
+```yaml
+loot_tables:
+  - id: symocraft:oak_leaf_extras
+    pools:
+      - condition: original_tree_leaf
+        entries: [{item: oak_seed}, {empty: true, weight: 19}]
+      - condition: original_tree_leaf
+        removal: direct
+        entries: [{item: stick}, {empty: true}]
+      - condition: original_tree_leaf
+        removal: auto_clear
+        entries: [{item: stick}, {empty: true, weight: 19}]
+bindings:
+  - {target: oak_leaves, mode: append, loot_table: symocraft:oak_leaf_extras}
+```
+
+每格橡树叶都掉一件叶片。只有天然树或已登记树的有效原叶会额外抽取树种和树枝。树种概率为 5%，树枝在直接打叶时为 50%，末格树干触发的自动清叶时为 5%。两个结果相互独立，可以同时掉落。整棵树没有保底或数量上限。单独放置和原位放回的树叶只掉叶片。物品落地并实际拾取后才计入背包。
+
+- 默认实心方块每格掉一件同名材料。石头和圆石共用 `#stone` 的采集组件，分别掉 `stone` 和 `cobblestone`。橡树叶保留上述追加表。
+- 方块内可用 `loot_table` 引用已声明的命名表，也可内联 `drops: [stone]` 或 `drops: [{item: stick, count: {min: 1, max: 2}, weight: 1, empty_weight: 9}]`。两种写法互斥。每个内联条目独立成池，数量默认为 1。
+- 具体声明优先于标签默认表。未声明基础产物且无默认表时，普通材料掉一件同名物品。`drops: []` 禁止基础产物。显式追加的池仍生效。同一命名表对同一方块只执行一次。抽中空项不会补发材料。
 
 ## 工具与验证边界
 

@@ -28,6 +28,16 @@ namespace SymoCraft::Simulation {
         Index members_, tags_;
     };
 
+    struct ItemTag {
+        std::string id;
+        bool operator==(const ItemTag&) const = default;
+    };
+    struct Mineable {
+        double hardness;
+        std::optional<ItemTag> preferred_tool;
+        bool operator==(const Mineable&) const = default;
+    };
+
     struct LootEntry {
         std::optional<std::string> item; // Absent for an explicit empty outcome.
         std::uint64_t minimum = 1, maximum = 1, weight = 1;
@@ -35,12 +45,14 @@ namespace SymoCraft::Simulation {
     };
     struct LootPool {
         bool original_tree_leaf = false;
+        std::optional<World::RemovalCause> removal;
         std::vector<LootEntry> entries;
         std::uint64_t total_weight = 0;
         bool operator==(const LootPool&) const = default;
     };
     using LootTable = std::vector<LootPool>;
     struct BlockProducts {
+        bool has_base = false; // Explicit empty lists suppress the default material.
         LootTable base;
         LootTable appended;
     };
@@ -48,6 +60,7 @@ namespace SymoCraft::Simulation {
     // An owned description. No world, inventory, parser or random state is retained.
     struct ContentDefinitions {
         TagRegistry item_tags, block_tags;
+        std::map<World::BlockId, Mineable> mineable;
         std::map<std::string, LootTable> tables;
         std::map<World::BlockId, BlockProducts> products;
         static ContentDefinitions Build(const World::VoxelWorld& world, const InventoryConfig& inventory,

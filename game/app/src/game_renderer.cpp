@@ -58,12 +58,6 @@ CharacterMeshData DropMesh(std::string_view id) {
         box({0,.14f,0},{.03f,.13f,.03f},{.46f,.78f,.06f});
         box({.06f,.21f,0},{.14f,.06f,.09f},{.58f,.95f,.12f});
         box({-.05f,.17f,0},{.11f,.055f,.08f},{.16f,.64f,.05f});
-    } else if (id=="wood") {
-        for (const auto offset : {glm::vec3(0,-.065f,-.062f),glm::vec3(0,-.065f,.062f),glm::vec3(0,.055f,0)}) {
-            box(offset,{.28f,.116f,.116f},{.45f,.16f,.04f});
-            box(offset,{.29f,.085f,.085f},{1.f,.64f,.23f});
-        }
-        box({0,-.004f,0},{.045f,.25f,.26f},{.93f,.69f,.34f});
     } else {
         static const std::map<std::string_view,glm::vec3> colors{
             {"stone",{.51f,.58f,.68f}},{"cobblestone",{.3f,.33f,.37f}},{"sand",{.99f,.8f,.4f}},

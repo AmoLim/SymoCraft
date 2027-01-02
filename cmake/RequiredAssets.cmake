@@ -4,7 +4,6 @@ set(SYMOCRAFT_REQUIRED_ASSETS
     configs/items.yaml
     configs/content/blocks.yaml
     configs/content/items.yaml
-    configs/npc_blocks.yaml
     configs/npc_scene.yaml
     ai/human_harvest.xml
     ai/zombie_idle.xml

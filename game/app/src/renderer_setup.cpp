@@ -46,10 +46,8 @@ bool CheckRendererAssets(const StartupOptions& options, std::ostream& errors) {
                                      "configs/content/items.yaml", "configs/content/blocks.yaml"})
                 if (!CheckFile(Assets::Resolve(file), backend, errors)) valid = false;
         }
-        if (!options.npc_scene.empty()) {
-            for (const auto* file : {"configs/npc_blocks.yaml", "configs/npc_scene.yaml"})
-                if (!CheckFile(Assets::Resolve(file), backend, errors)) valid = false;
-        }
+        if (!options.npc_scene.empty() && !CheckFile(Assets::Resolve("configs/npc_scene.yaml"), backend, errors))
+            valid = false;
 #ifdef SYMOCRAFT_APP_OPENGL
         if (options.renderer == "opengl") return Assets::CheckRequiredAssets(errors) && valid;
 #endif

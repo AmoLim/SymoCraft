@@ -1,9 +1,0 @@
-harvest_log:
-  id: 12
-  side: 12
-  top: 20
-  bottom: 20
-  isSolid: true
-  isTransparent: false
-  break_time: 2.0
-  drops: [{item: wood, count: 2}]

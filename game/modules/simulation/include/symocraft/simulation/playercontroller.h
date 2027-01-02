@@ -9,7 +9,7 @@ namespace SymoCraft { struct RaycastStaticResult; }
 namespace SymoCraft::PlayerController {
     struct InteractionInput {
         bool allow_input = true;
-        bool place{}, remove{};
+        bool place{}, remove{}; // remove signals a completed break, never raw button state.
         std::optional<World::BlockId> material;
     };
     struct InteractionResult {

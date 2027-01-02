@@ -10,6 +10,8 @@ namespace SymoCraft::Simulation::Detail {
     struct NpcDiagnosticsAdapter {
         static void Inject(SimulationSession&, DropFault);
         static void RejectStoreOnce(SimulationSession&, ECS::EntityId);
+        static std::optional<ItemAmount> Sample(const LootPool&, const World::RemovalCell&,
+                                                std::span<const std::uint64_t> draws);
         static DropMetrics Metrics(const SimulationSession&);
     };
 }

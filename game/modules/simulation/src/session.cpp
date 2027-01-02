@@ -105,6 +105,8 @@ namespace SymoCraft::Simulation {
         std::uint64_t frame_id{};
         Detail::DropRuntime drops;
         std::optional<World::HarvestTarget> pending_target;
+        std::optional<Detail::BreakProgress> mining;
+
         ActionFailure player_failure{};
         bool advancing{};
         bool pending_frame = false;
@@ -115,6 +117,23 @@ namespace SymoCraft::Simulation {
             ItemAmount debit;
         };
         std::optional<Placement> pending_placement;
+
+        bool UpdateBreaking(const AdvanceInput& input, std::optional<World::BlockCoord> hit,
+                            const AdvanceStatistics& time) {
+            if (input.remove_released || time.recovered) mining.reset();
+            if (!input.allow_interaction || input.place || !input.remove || !hit ||
+                edit_cooldown > 0 || !drops.Enabled()) {
+                mining.reset();
+                return false;
+            }
+            if (mining && mining->target.position == *hit && world.IsHarvestTargetValid(mining->target))
+                return mining->Advance(time.rule_seconds);
+
+            // The first sample establishes identity. Never charge time spent on a previous target.
+            const auto target = world.CaptureTarget(*hit);
+            mining = target ? Detail::BreakProgress::Begin(content, *target, 1.0) : std::nullopt;
+            return false;
+        }
 
         const ItemDefinition* SelectedMaterial() const {
             const auto& layout = registry.GetComponent<PlayerInventory>(player);
@@ -268,7 +287,7 @@ namespace SymoCraft::Simulation {
         if (impl_->state != SessionState::Ready || impl_->pending_frame || !impl_->npcs)
             throw Rejected("StartHarvest: session is not at an editable boundary");
         if (!impl_->drops.Enabled()) throw Rejected("StartHarvest requires gameplay drop rules");
-        return impl_->npcs->Start(entity, target);
+        return impl_->npcs->Start(entity, target, impl_->content);
     }
     void SimulationSession::CancelAction(ECS::EntityId entity, ActionId action) {
         if (impl_->state == SessionState::Failed || !impl_->npcs) throw Rejected("CancelAction: no active NPC runtime");
@@ -302,12 +321,11 @@ namespace SymoCraft::Simulation {
                     } catch (...) {
                         std::throw_with_nested(PlacementFailed(stage));
                     }
-                } else if (state.drops.Enabled())
+                } else {
                     state.player_failure = state.pending_target
                         ? state.drops.Remove(world, *state.pending_target, state.player, 0)
                         : ActionFailure::InvalidTarget;
-                else if (!world.TryEdit(*state.pending_edit).Accepted())
-                    state.player_failure = ActionFailure::WorldRejected;
+                }
             }
             if (state.npcs) state.npcs->Commit(world, state.drops);
             state.drops.Collect(*this, state.registry, world, state.identity, state.frame_id, state.advancing);
@@ -351,6 +369,7 @@ namespace SymoCraft::Simulation {
             impl_->pending_edit.reset();
             impl_->pending_placement.reset();
             impl_->pending_target.reset();
+            impl_->mining.reset();
             impl_->state = SessionState::Paused;
         } catch (...) { impl_->state = SessionState::Failed; throw; }
     }
@@ -418,18 +437,19 @@ namespace SymoCraft::Simulation {
             legacy_hit.block_center = glm::vec3(hit.cell) + glm::vec3(0.5f);
             legacy_hit.hit_normal = hit.normal;
             const auto* material = input.place && input.allow_interaction ? impl_->SelectedMaterial() : nullptr;
+            const bool ready = impl_->UpdateBreaking(input, hit.hit ? std::optional{hit.cell} : std::nullopt, statistics);
             const auto interaction = PlayerController::EvaluateHit(impl_->registry, impl_->world, impl_->player,
-                legacy_hit, {input.allow_interaction, input.place, input.remove, material ? material->PlacementBlock() : std::nullopt},
+                legacy_hit, {input.allow_interaction, input.place, ready, material ? material->PlacementBlock() : std::nullopt},
                 impl_->edit_cooldown);
             stage = AdvanceStage::Result;
             // Caller owns this small result; later advances cannot mutate it. Revisit an
             // output buffer only after measured, persistent result-transfer cost (D09).
             AdvanceResult result{ReadPose(impl_->registry, impl_->player), lens, {}, interaction.edit, statistics};
+            if (impl_->mining) result.break_progress = impl_->mining->elapsed / impl_->mining->duration;
             if (hit.hit) result.selection = SelectionHit{hit.cell, hit.normal, hit.distance};
             result.frame_owner = impl_->identity;
             result.frame_id = ++impl_->frame_id;
-            if ((impl_->npcs && !impl_->npcs->Empty()) || !impl_->drops.Empty() ||
-                (interaction.edit && (impl_->drops.Enabled() || interaction.edit->operation == World::EditOperation::Set))) {
+            if ((impl_->npcs && !impl_->npcs->Empty()) || !impl_->drops.Empty() || interaction.edit) {
                 result.requires_commit = true;
                 impl_->advancing = delta > 0;
                 impl_->pending_edit = interaction.edit;
@@ -437,8 +457,10 @@ namespace SymoCraft::Simulation {
                     const auto& layout = impl_->registry.GetComponent<PlayerInventory>(impl_->player);
                     impl_->pending_placement = Impl::Placement{VersionOf(impl_->player), layout.selected, {material->id, 1}};
                 }
-                if (impl_->drops.Enabled() && interaction.edit && interaction.edit->operation == World::EditOperation::Remove)
-                    impl_->pending_target = impl_->world.CaptureTarget(interaction.edit->position);
+                if (ready && interaction.edit) {
+                    impl_->pending_target = impl_->mining->target;
+                    impl_->mining.reset();
+                }
                 impl_->pending_frame = true;
             }
             impl_->resume_pending = false;

@@ -32,9 +32,11 @@ namespace SymoCraft::World {
         BlockId block_id;
         bool operator==(const HarvestTarget&) const = default;
     };
+    enum class RemovalCause { Direct, AutoClear };
     struct RemovalCell {
         HarvestTarget target;
-        bool seed{};
+        bool original_tree_leaf{};
+        RemovalCause cause = RemovalCause::Direct;
         bool operator==(const RemovalCell&) const = default;
     };
     using RemovalPlan = std::vector<RemovalCell>;
@@ -76,9 +78,8 @@ namespace SymoCraft::World {
         RemovalPlan PlanRemoval(const HarvestTarget& target) const;
         EditResult TryRemove(const RemovalPlan& plan);
         void RegisterTree(BlockCoord root, std::span<const BlockCoord> cells);
-        std::optional<HarvestTarget> CaptureHarvestTarget(BlockCoord position) const;
         bool IsHarvestTargetValid(const HarvestTarget& target) const noexcept;
-        EditResult TryHarvestRemove(const HarvestTarget& target);
+        std::uint32_t GenerationSeed() const noexcept;
         std::size_t RebuildDirtyMeshes();
         // Borrow only inside the callback; modifying/re-entering this world is rejected.
         void VisitMeshes(const std::function<void(const WorldMeshRecord&)>& visitor) const;

@@ -23,10 +23,8 @@ namespace SymoCraft::World {
         struct Tree {
             std::size_t logs{};
             std::vector<BlockCoord> leaves;
-            std::vector<BlockCoord> seeds;
         };
         std::map<Cell, std::shared_ptr<Tree>> members;
-        Revision tree_generation{};
         void Register(BlockCoord root, std::span<const BlockCoord> cells);
         void Detach(BlockCoord position, BlockId id) noexcept;
         Detail::Chunk* Lookup(ChunkCoord coordinate) const noexcept;

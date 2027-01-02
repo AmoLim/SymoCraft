@@ -9,7 +9,8 @@ namespace SymoCraft::Application::Detail {
     // A native probe can request a readback of the next submitted frame.
     using InventoryProbe = bool (*)(void*, const InventoryView&, const Simulation::AdvanceResult&,
                                     const Rendering::FrameResult&, int, int);
-    void SetInventoryProbe(InventoryProbe probe, void* context) noexcept;
+    // SDL_PushEvent queues button edges without changing SDL_GetMouseState.
+    void SetInventoryProbe(InventoryProbe probe, void* context, const bool* held_left = nullptr) noexcept;
     enum class AssemblyStage { DebugState, Definition, Runtime, Window, Renderer, Atlas, World, Registry, Session, Meshes, Count };
     using AssemblyProbe = void (*)(void*, AssemblyStage);
     using ShutdownProbe = void (*)(void*, ShutdownStep);

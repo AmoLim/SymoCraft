@@ -3,6 +3,7 @@
 #include "inventory_internal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <set>
 
@@ -126,6 +127,63 @@ namespace SymoCraft::Simulation {
                 for (const auto& id : ids) reverse[id].push_back(tag);
         }
 
+        template<class Bind>
+        void ForBlocks(const Blocks& blocks, const TagRegistry& tags, const std::string& target,
+                       const std::string& source, Bind bind) {
+            if (target.starts_with('#')) {
+                const auto tag = target.substr(1);
+                if (!tags.Exists(tag)) throw Rejected(source + ": unknown block tag");
+                for (const auto& name : tags.Members(tag)) bind(name);
+            } else {
+                if (!blocks.contains(target)) throw Rejected(source + ": unknown block");
+                bind(target);
+            }
+        }
+
+        void ReadBlockComponents(std::span<const ContentDocument> documents, const Blocks& blocks,
+                                 ContentDefinitions& result) {
+            struct Candidate { Mineable value; std::string source; };
+            struct Choices { std::vector<Candidate> exact, defaults; };
+            std::map<std::string, Choices> choices;
+            Records(documents, "block_components", [&](const Value& record, const std::string& path) {
+                const auto target = Id(record["target"], path + ".target", true);
+                const auto source = path + " " + target;
+                Fields(record, source, {"target", "components"});
+                const auto& components = record["components"];
+                Fields(components, source + ".components", {"mineable"});
+                const auto& node = components["mineable"];
+                const auto where = source + ".components.mineable";
+                Fields(node, where, {"hardness", "preferred_tool"});
+                const auto& hardness = node["hardness"];
+                const bool numeric = hardness.IsScalar() && !std::holds_alternative<bool>(hardness.storage()) &&
+                                     !std::holds_alternative<std::string>(hardness.storage());
+                const double work = numeric ? hardness.as<double>() : 0.0;
+                if (!std::isfinite(work) || work <= 0)
+                    throw Rejected(where + ".hardness: expected finite positive number");
+                Mineable value{work, std::nullopt};
+                if (node["preferred_tool"]) {
+                    const auto tool = Id(node["preferred_tool"], where + ".preferred_tool", true);
+                    if (!tool.starts_with('#') || !result.item_tags.Exists(tool.substr(1)))
+                        throw Rejected(where + ".preferred_tool: expected registered item tag, got " + tool);
+                    value.preferred_tool = ItemTag{tool.substr(1)};
+                }
+                ForBlocks(blocks, result.block_tags, target, source, [&](const std::string& name) {
+                    if (name == "air_block" || name == "water_still")
+                        throw Rejected(where + ": invalid target " + name);
+                    auto& group = choices[name];
+                    (target.starts_with('#') ? group.defaults : group.exact).push_back({value, where});
+                });
+            });
+            for (const auto& [name, group] : choices) {
+                const auto& chosen = group.exact.empty() ? group.defaults : group.exact;
+                for (const auto& candidate : chosen)
+                    if (candidate.value != chosen.front().value)
+                        throw Rejected(name + ": conflicting components " + chosen.front().source +
+                                       " and " + candidate.source);
+                result.mineable.emplace(blocks.at(name), chosen.front().value);
+            }
+        }
+
         void Add(LootPool& pool, LootEntry entry, const Names& items, const std::string& path) {
             if (entry.item && !items.contains(*entry.item)) throw Rejected(path + ": unknown item " + *entry.item);
             if (entry.weight > (std::numeric_limits<std::uint64_t>::max)() - pool.total_weight)
@@ -159,12 +217,18 @@ namespace SymoCraft::Simulation {
             LootTable table;
             for (const auto& value : List(record["pools"], path + ".pools")) {
                 const auto where = path + ".pools[" + std::to_string(table.size()) + "]";
-                Fields(value, where, {"entries", "condition"});
+                Fields(value, where, {"entries", "condition", "removal"});
                 auto& pool = table.emplace_back();
                 if (value["condition"]) {
                     if (Id(value["condition"], where) != "original_tree_leaf")
                         throw Rejected(where + ": unknown condition");
                     pool.original_tree_leaf = true;
+                }
+                if (value["removal"]) {
+                    const auto cause = Id(value["removal"], where + ".removal");
+                    if (cause == "direct") pool.removal = World::RemovalCause::Direct;
+                    else if (cause == "auto_clear") pool.removal = World::RemovalCause::AutoClear;
+                    else throw Rejected(where + ": unknown removal condition " + cause);
                 }
                 for (const auto& raw : List(value["entries"], where + ".entries")) {
                     const auto at = where + ".entries[" + std::to_string(pool.entries.size()) + "]";
@@ -202,10 +266,11 @@ namespace SymoCraft::Simulation {
         const auto names = world.BlockNames();
         const Blocks blocks(names.begin(), names.end());
         for (const auto& [source, data] : documents)
-            Fields(data, source, {"item_tags", "block_tags", "loot_tables", "bindings"});
+            Fields(data, source, {"item_tags", "block_tags", "loot_tables", "bindings", "block_components"});
         ExpandTags(documents, "item_tags", items, result.item_tags.members_, result.item_tags.tags_);
         ExpandTags(documents, "block_tags", blocks, result.block_tags.members_, result.block_tags.tags_);
 
+        ReadBlockComponents(documents, blocks, result);
         Records(documents, "loot_tables", [&](const Value& record, const std::string& path) {
             Fields(record, path, {"id", "pools"});
             const auto id = Id(record["id"], path + ".id");
@@ -227,14 +292,7 @@ namespace SymoCraft::Simulation {
                 if (mode == "append") rules.appended.insert(table);
                 else (target.starts_with('#') ? rules.defaults : rules.exact).emplace(table, source);
             };
-            if (target.starts_with('#')) {
-                const auto tag = target.substr(1);
-                if (!result.block_tags.Exists(tag)) throw Rejected(source + ": unknown block tag");
-                for (const auto& name : result.block_tags.Members(tag)) bind(name);
-            } else {
-                if (!blocks.contains(target)) throw Rejected(source + ": unknown block");
-                bind(target);
-            }
+            ForBlocks(blocks, result.block_tags, target, source, bind);
         });
 
         for (const auto& [name, id] : blocks) {
@@ -255,6 +313,7 @@ namespace SymoCraft::Simulation {
                 }
             }
             const auto& base = rules.exact.empty() ? rules.defaults : rules.exact;
+            products.has_base = declaration.has_value() || !base.empty();
             if (base.size() > 1)
                 throw Rejected(name + ": conflicting loot bindings " + base.begin()->second + " and " + base.rbegin()->second);
             if (!base.empty()) {

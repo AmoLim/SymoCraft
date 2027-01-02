@@ -3,14 +3,20 @@
 #include <symocraft/ecs/registry.h>
 #include <symocraft/simulation/npc.h>
 #include <symocraft/simulation/inventory.h>
-#include <optional>
+#include "breaking.h"
 
 namespace SymoCraft::Simulation::Detail {
     class DropRuntime;
     struct NpcComponent {
         NpcConfig config;
         ActionSnapshot action;
-        World::HarvestTarget target{};
+        BreakProgress mining;
+        ActionSnapshot Snapshot() const {
+            auto result = action;
+            result.elapsed_seconds = mining.elapsed;
+            result.duration_seconds = mining.duration;
+            return result;
+        }
         glm::vec3 work_position{0.0f};
         double blocked_elapsed{};
         float previous_distance{};
@@ -22,7 +28,7 @@ namespace SymoCraft::Simulation::Detail {
         NpcRuntime(ECS::Registry& registry, const World::VoxelWorld& world);
         ECS::EntityId Add(const NpcConfig& config, InventoryStock inventory);
         void Remove(ECS::EntityId entity);
-        ActionId Start(ECS::EntityId entity, World::BlockCoord target);
+        ActionId Start(ECS::EntityId entity, World::BlockCoord target, const ContentDefinitions& content);
         void Cancel(ECS::EntityId entity, ActionId action);
         NpcSnapshot Inspect(ECS::EntityId entity) const;
         std::vector<NpcDisplay> Displays() const;

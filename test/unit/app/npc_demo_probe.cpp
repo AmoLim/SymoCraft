@@ -57,7 +57,7 @@ struct Probe {
         Require(worlds.insert(s.world_id).second && sessions.insert(Human(s).session_id).second,
                 "Replay reused World or Session identity");
         Require(s.round > round, "Replay did not advance round"); round=s.round;
-        Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 12 && s.target_blocks[1] == 12,
+        Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 6 && s.target_blocks[1] == 6,
                 "Replay did not restore actual resource blocks");
         Require(s.ground.empty() && s.pickups.empty(), "Replay retained old drops or pickups");
         unsigned humans=0,zombies=0;
@@ -71,7 +71,7 @@ struct Probe {
         Require(humans == (s.contest ? 2u : 1u) && zombies == 1, "Wrong demo scene population");
     }
     static void Completed(const DemoSnapshot& s) {
-        Require(s.ground.empty() && s.pickups.size()==1 && s.pickups.front().item==Simulation::ItemAmount{"wood",2},
+        Require(s.ground.empty() && s.pickups.size()==1 && s.pickups.front().item==Simulation::ItemAmount{"oak_log",1},
                 "Completed before first pickup or duplicated product");
         unsigned succeeded=0,failed=0,collectors=0;
         for (const auto& npc:s.npcs) {
@@ -81,7 +81,7 @@ struct Probe {
             }
             if (npc.entity == s.pickups.front().actor) {
                 ++collectors;
-                Require(npc.resources.size()==1 && npc.resources[0].resource_id=="wood" && npc.resources[0].quantity==2,
+                Require(npc.resources.size()==1 && npc.resources[0].resource_id=="oak_log" && npc.resources[0].quantity==1,
                         "Actual collector stock disagrees with pickup");
             } else Require(npc.resources.empty(), "Credited a non-collector");
             if (npc.action.phase == Simulation::ActionPhase::Succeeded) {
@@ -94,7 +94,7 @@ struct Probe {
             }
         }
         Require(collectors == 1 && succeeded == 1 && failed == (s.contest ? 1u : 0u), "Incorrect demo settlement");
-        Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 1 && s.target_blocks[1] == 12,
+        Require(s.target_blocks.size() == 2 && s.target_blocks[0] == 1 && s.target_blocks[1] == 6,
                 "Settlement does not match real World removal");
     }
     void Observe(const DemoSnapshot& s) {

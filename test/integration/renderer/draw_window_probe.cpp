@@ -273,8 +273,8 @@ void DropWindow(Backend backend, unsigned samples, const std::filesystem::path& 
     };
     const auto empty=read("empty");
     std::vector<Simulation::ItemDrop> piles{
-        {1,{"wood",5},{-1.f,201.5f,.5f}},
-        {2,{"wood",2},{2.f,201.5f,.5f}},
+        {1,{"oak_log",5},{-1.f,201.5f,.5f}},
+        {2,{"oak_log",2},{2.f,201.5f,.5f}},
         {3,{"oak_seed",1},{.5f,201.5f,.5f}},
         {4,{"stone",1},{3.f,201.5f,.5f}}};
     renderer.SetDrops(piles);

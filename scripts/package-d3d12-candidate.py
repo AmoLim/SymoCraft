@@ -32,7 +32,7 @@ ARTIFACT_PATHS = (
     "game/pipelines/default/cmake_install.cmake", "game/modules/renderer/cmake_install.cmake",
 )
 ASSETS = (
-    "configs/blockFormats.yaml", "configs/inventory.yaml", "configs/items.yaml", "configs/npc_blocks.yaml",
+    "configs/blockFormats.yaml", "configs/inventory.yaml", "configs/items.yaml",
     "configs/content/items.yaml", "configs/content/blocks.yaml",
     "shaders/vs_BlockShader.glsl", "shaders/fs_BlockShader.glsl",
     "shaders/vs_FrameShader.glsl", "shaders/fs_FrameShader.glsl", "textures/texture_atlas.png",

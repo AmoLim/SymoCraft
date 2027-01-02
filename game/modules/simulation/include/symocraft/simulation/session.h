@@ -35,6 +35,7 @@ namespace SymoCraft::Simulation {
     struct AdvanceInput {
         PlayerIntent player;
         bool allow_interaction = true, place = false, remove = false;
+        bool remove_released = false; // Includes release followed by re-press in one frame.
     };
     struct AdvanceStatistics {
         float rule_seconds{};
@@ -70,6 +71,7 @@ namespace SymoCraft::Simulation {
         // Commit only the original, session-owned requests identified by this batch.
         bool requires_commit{};
         std::uint64_t frame_owner{}, frame_id{};
+        std::optional<double> break_progress;
     };
     class Rejected : public std::runtime_error { public: using std::runtime_error::runtime_error; };
     enum class PlacementStage { PrepareInventory, EditWorld };
