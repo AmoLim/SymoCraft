@@ -119,7 +119,7 @@ namespace {
             CHECK(item.PlacementBlock() && item.PlacementBlock() == world.FindBlockId(item.id));
             CHECK(item.block_placer->block == item.id && !config.Find(item.id)->PlacementBlock());
         }
-        CHECK(count == 9 && !rules.Find("seed")->block_placer && !rules.Find("wood")->block_placer);
+        CHECK(count == 9 && !rules.Find("seed")->block_placer && !rules.Find("wood") && rules.items.size() == 17);
         CHECK(rules.Find("oak_planks")->PlacementBlock() == 8 && rules.Find("birch_planks")->PlacementBlock() == 10);
         const auto invalid = [&](std::string name, std::string target, std::string_view reason) {
             auto bad = config;
@@ -136,7 +136,7 @@ namespace {
         for (auto bad : {"", "absent", "#planks"}) invalid("seed", bad, "invalid");
         for (auto bad : {"air_block", "water_still", "mist"}) invalid("seed", bad, "solid");
         invalid("pack", "stone", "equipment");
-        invalid("wood", "oak_planks", "also placed by oak_planks");
+        invalid("oak_seed", "oak_planks", "also placed by oak_planks");
         CHECK(f.Read() == initial && rules.Find("oak_planks")->PlacementBlock() == 8);
     }
     void PlankIdentity(World::VoxelWorld& world, const std::filesystem::path& root) {

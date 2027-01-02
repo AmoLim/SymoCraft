@@ -2,13 +2,37 @@ block_tags:
   - {id: logs, members: [oak_log]}
   - {id: leaves, members: [oak_leaves]}
   - {id: planks, members: [oak_planks, birch_planks]}
-  - {id: soil, members: [grass_block, dirt]}
-  - {id: stone, members: [stone]}
+  - {id: soil, members: [grass_block, dirt, sand]}
+  - {id: stone, members: [stone, cobblestone]}
+
+block_components:
+  - target: "#soil"
+    components:
+      mineable: {hardness: 0.5, preferred_tool: "#shovels"}
+  - target: "#stone"
+    components:
+      mineable: {hardness: 3.0, preferred_tool: "#pickaxes"}
+  - target: "#logs"
+    components:
+      mineable: {hardness: 2.0, preferred_tool: "#axes"}
+  - target: "#planks"
+    components:
+      mineable: {hardness: 1.5, preferred_tool: "#axes"}
+  - target: "#leaves"
+    components:
+      mineable: {hardness: 0.2}
 
 loot_tables:
-  - id: symocraft:stone
+  - id: symocraft:oak_leaf_extras
     pools:
-      - entries: [{item: stone}]
+      - condition: original_tree_leaf
+        entries: [{item: oak_seed}, {empty: true, weight: 19}]
+      - condition: original_tree_leaf
+        removal: direct
+        entries: [{item: stick}, {empty: true}]
+      - condition: original_tree_leaf
+        removal: auto_clear
+        entries: [{item: stick}, {empty: true, weight: 19}]
 
 bindings:
-  - {target: "#stone", loot_table: symocraft:stone}
+  - {target: oak_leaves, mode: append, loot_table: symocraft:oak_leaf_extras}

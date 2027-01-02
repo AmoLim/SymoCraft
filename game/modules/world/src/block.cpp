@@ -144,14 +144,10 @@ namespace SymoCraft::World {
                     node["isBlendable"].IsDefined() && node["isBlendable"].as<bool>(),
                     node["isLightSource"].IsDefined() && node["isLightSource"].as<bool>(),
                     node["light_level"].IsDefined() ? node["light_level"].as<int16>() : int16{0}};
-                if (node["harvest"])
-                    throw std::runtime_error(name + ": harvest retired, use break_time and drops or loot_table");
-                if (const auto time = node["break_time"]) {
-                    const double seconds = time.as<double>(0.0);
-                    if (id == 1 || !std::isfinite(seconds) || seconds <= 0)
-                        throw std::runtime_error(name + ": invalid break_time");
-                    entry.break_time = seconds;
-                }
+                for (auto field : {"harvest", "break_time"})
+                    if (node[field].IsDefined())
+                        throw std::runtime_error(name + ": " + field +
+                            " retired, use block_components with mineable.hardness and drops or loot_table");
                 if (auto loot = ReadLoot(node, name))
                     storage->loot.emplace(static_cast<BlockId>(id), std::move(*loot));
                 storage->rules.emplace_back(static_cast<BlockId>(id), entry);

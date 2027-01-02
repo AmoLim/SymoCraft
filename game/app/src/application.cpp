@@ -42,6 +42,7 @@ namespace SymoCraft::Application {
         thread_local void* shutdown_context = nullptr;
         thread_local Detail::InventoryProbe inventory_probe = nullptr;
         thread_local void* inventory_context = nullptr;
+        thread_local const bool* probe_held_left = nullptr;
         thread_local Detail::DemoProbe demo_probe = nullptr;
         thread_local void* demo_context = nullptr;
         void Assembled(Detail::AssemblyStage stage) { if (assembly_probe) assembly_probe(assembly_context, stage); }
@@ -55,20 +56,13 @@ namespace SymoCraft::Application {
             Data::Value report;
         };
 
-        static World::BlockDefinition ReadBlockDefinition(bool npc_scene = false)
+        static World::BlockDefinition ReadBlockDefinition()
         {
             try {
                 const auto bytes = Assets::ReadBytes(Assets::Resolve("configs/blockFormats.yaml"));
-                std::string text(bytes.begin(), bytes.end());
-                if (npc_scene) {
-                    const auto extra = Assets::ReadBytes(Assets::Resolve("configs/npc_blocks.yaml"));
-                    text += '\n';
-                    text.append(extra.begin(), extra.end());
-                }
-                return World::BlockDefinition::FromConfig(text);
+                return World::BlockDefinition::FromConfig(std::string(bytes.begin(), bytes.end()));
             } catch (const std::exception& error) {
-                const auto paths = npc_scene ? "configs/blockFormats.yaml + configs/npc_blocks.yaml" : "configs/blockFormats.yaml";
-                throw std::runtime_error(std::string("Failed to load block configuration: ") + error.what() + " (" + paths + ")");
+                throw std::runtime_error(std::string("Failed to load configs/blockFormats.yaml: ") + error.what());
             }
         }
 
@@ -120,10 +114,11 @@ namespace SymoCraft::Application {
                         world.TryEdit({World::EditOperation::Remove, {x, height, z}});
                 }
             }
+            const auto log = world.FindBlockId("oak_log").value();
             const auto& targets = scene["targets"];
             if (!targets.IsSequence() || targets.size() != 2) throw std::invalid_argument("NPC scene requires two targets");
             for (std::size_t i = 0; i < targets.size(); ++i) {
-                if (!world.TryEdit({World::EditOperation::Set, SceneCell(targets[i]), 12}).Accepted())
+                if (!world.TryEdit({World::EditOperation::Set, SceneCell(targets[i]), log}).Accepted())
                     throw std::invalid_argument("NPC target lies outside the configured world");
             }
         }
@@ -231,9 +226,10 @@ namespace SymoCraft::Application {
         ECS::EntityId player = ECS::null_entity;
     };
 
-    void Detail::SetInventoryProbe(InventoryProbe probe, void* context) noexcept {
+    void Detail::SetInventoryProbe(InventoryProbe probe, void* context, const bool* held_left) noexcept {
         inventory_probe = probe;
         inventory_context = context;
+        probe_held_left = held_left;
     }
     void Detail::SetDemoProbe(DemoProbe probe, void* context) noexcept { demo_probe = probe; demo_context = context; }
 
@@ -367,7 +363,7 @@ namespace SymoCraft::Application {
                 state.npc_tree_sources.emplace_back(bytes.begin(), bytes.end());
             }
         }
-        auto definition = ReadBlockDefinition(!options.npc_scene.empty());
+        auto definition = ReadBlockDefinition();
         Assembled(Detail::AssemblyStage::Definition);
 
         const auto window_mode = Detail::SelectWindowMode(options);
@@ -500,6 +496,7 @@ namespace SymoCraft::Application {
             previous_frame_time = current_frame_time;
             Detail::InventoryRouting routing;
             if (use_inventory) {
+                if (probe_held_left) state.input.left_button = *probe_held_left;
                 auto& inventory = state.run->inventory;
                 routing = inventory.Route(*state.run->session, state.input, window.Width(), window.Height(), state.renderer->Modern());
                 if (routing.cursor_changed) window.SetCursorMode(inventory.View().open ? CursorMode::Normal : CursorMode::Lock);
@@ -550,11 +547,8 @@ namespace SymoCraft::Application {
                         for (const auto& event : state.input.pointer_events) {
                             if (event.kind == InputKind::Motion)
                                 state.pointers.push_back({event.mouse_dx, event.mouse_dy, event.scroll_y});
-                            // A short click can end before held buttons are sampled.
-                            if (event.kind == InputKind::Press) {
-                                if (event.right) intent.place = true;
-                                else intent.remove = true;
-                            }
+                            if (event.kind == InputKind::Press && event.right) intent.place = true;
+                            if (event.kind == InputKind::Release && !event.right) intent.remove_released = true;
                         }
                         if (routing.block_left) intent.remove = false;
                         if (routing.block_right) intent.place = false;

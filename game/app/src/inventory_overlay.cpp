@@ -64,10 +64,6 @@ namespace SymoCraft::Application::Detail {
                 "            ", "    GGG GG  ", "   GGGgGGGG ", " GGGgGGggGg ",
                 " GGggggGGg  ", " ggGGgbgggg ", "  GGgbggGgg ", " gggbggGGg  ",
                 "  gbgGgggg  ", "  bggg gg   ", " b          ", "            "};
-            if (id == "wood") return {
-                "            ", "       b o  ", "     ooobbo ", "    obbooob ",
-                "   oobbbob  ", "  oobbboo   ", " ooobboob   ", " Yobboob    ",
-                " oYbooob    ", "  ooYob     ", "   bob      ", "            "};
             if (id == "oak_seed") return {
                 "            ", "     b  GG  ", "    b GGGg  ", "   obogg    ",
                 "  bbbbbbb   ", " booooooob  ", " bbbbbbbbb  ", "  oYooooo   ",

@@ -69,5 +69,4 @@ items:
     rotate: false
     components:
       block_placer: {block: cobblestone}
-  - {id: wood, width: 1, height: 1, limit: 32, rotate: false}
   - {id: oak_seed, width: 1, height: 1, limit: 32, rotate: false}

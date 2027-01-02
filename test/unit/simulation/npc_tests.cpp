@@ -3,6 +3,8 @@
 #include "npc_diagnostics.h"
 #include <symocraft/foundation/document_io.h>
 #include <algorithm>
+#include <array>
+#include <random>
 #include <chrono>
 #include <filesystem>
 #include <cmath>
@@ -12,6 +14,7 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <utility>
 
 namespace {
     thread_local bool fail_next_allocation = false;
@@ -31,15 +34,17 @@ namespace {
         registry.RegisterComponent<Character::PlayerComponent>("Player");
     }
     InventoryConfig rules;
+    std::vector<ContentDocument> shipped;
+    constexpr World::BlockCoord origin{0,200,0};
     struct Fixture {
         ECS::Registry registry;
         std::unique_ptr<World::VoxelWorld> world;
         std::unique_ptr<SimulationSession> session;
         explicit Fixture(const World::BlockDefinition& definition, DropSettings settings = {},
                          InventoryConfig config = rules, PlayerPose pose = {{-2.5f, 200.9f, .5f}, 0, -20},
-                         std::span<const ContentDocument> docs = {}) {
+                         std::span<const ContentDocument> docs = shipped, std::uint32_t seed = 424242) {
             Register(registry);
-            world = World::VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
+            world = World::VoxelWorld::Create(definition, {seed, 2, false}, nullptr, true);
             for (int x = -6; x <= 6; ++x) for (int z = -6; z <= 6; ++z)
                 world->TryEdit({World::EditOperation::Set, {x, 199, z}, 5});
             world->TryEdit({World::EditOperation::Set, {0, 200, 0}, 6});
@@ -58,13 +63,19 @@ namespace {
             const auto result = Advance(seconds);
             if (result.requires_commit) session->CommitFrame(*world, result);
         }
-        AdvanceResult Aim() {
+        AdvanceResult Aim(World::BlockCoord expected = origin) {
             AdvanceInput input;
             input.remove = true;
-            const auto result = session->Advance(.1, input);
-            Require(result.requires_commit && result.edit && result.edit->position == World::BlockCoord(0,200,0),
-                    "Expected player removal at origin");
-            return result;
+            for (int i = 0; i < 50; ++i) {
+                const auto result = session->Advance(.1, input);
+                if (result.edit) {
+                    Require(result.requires_commit && result.edit->position == expected &&
+                            result.break_progress == 1.0, "Wrong target or unfinished removal");
+                    return result;
+                }
+                if (result.requires_commit) session->CommitFrame(*world, result);
+            }
+            throw std::runtime_error("No timed player removal");
         }
         void Break() { const auto frame = Aim(); session->CommitFrame(*world,frame); }
         void WaitForPickup(int limit = 10) {
@@ -85,15 +96,26 @@ namespace {
             throw std::runtime_error("NPC did not reach harvest-ready within bounded sequence");
         }
     };
-    constexpr World::BlockCoord origin{0,200,0};
     const PlayerPose close_pose{{-1.f,200.9f,.5f},0,-35};
+    void DefaultMaterialDrops(const World::BlockDefinition& definition) {
+        for (auto name : {"grass_block", "sand", "dirt", "stone", "cobblestone",
+                          "oak_log", "oak_leaves", "oak_planks", "birch_planks"}) {
+            Fixture f(definition);
+            const auto id = f.world->FindBlockId(name).value();
+            f.world->TryEdit({World::EditOperation::Set, origin, id});
+            f.Break();
+            const auto drops = f.session->Drops();
+            Require(drops.size() == 1 && drops.front().item == ItemAmount{name, 1},
+                    "Expected one matching material per block");
+        }
+    }
     void DropAssembly(const World::BlockDefinition& definition) {
-        for (const auto* missing : {"wood","stone","oak_seed"}) {
+        for (const auto* missing : {"oak_log","stone","oak_seed"}) {
             auto config = rules;
             std::erase_if(config.items,[&](const auto& item){ return item.id == missing; });
             Throws<Rejected>([&] { Fixture f(definition,{},config); });
         }
-        for (const auto& extra : std::vector<ExtraProduct>{{6,{"absent",1}},{6,{"wood",0}},{9,{"wood",1}}})
+        for (const auto& extra : std::vector<ExtraProduct>{{6,{"absent",1}},{6,{"oak_log",0}},{9,{"oak_log",1}}})
             Throws<Rejected>([&] { Fixture f(definition,{true,{extra}}); });
 
         Fixture f(definition,{true,{{6,{"fruit",3}}}});
@@ -112,7 +134,7 @@ namespace {
         f.session->CommitFrame(*f.world,changed);
         Throws<Rejected>([&] { f.session->CommitFrame(*f.world,frame); });
         const auto piles = f.session->Drops();
-        Require(piles.size()==2 && piles.front().item==ItemAmount{"wood",2} && piles.back().item==ItemAmount{"fruit",3} &&
+        Require(piles.size()==2 && piles.front().item==ItemAmount{"oak_log",1} && piles.back().item==ItemAmount{"fruit",3} &&
                 f.session->InspectInventory(player)==before, "Player product mismatch or immediate inventory credit");
         foreign.world->TryEdit({World::EditOperation::Remove,origin});
         foreign.world->TryEdit({World::EditOperation::Set,origin,6});
@@ -122,7 +144,7 @@ namespace {
 
         Fixture stone(definition);
         stone.world->TryEdit({World::EditOperation::Set,origin,5});
-        Require(!stone.world->CaptureHarvestTarget(origin),"Stone unexpectedly harvestable");
+        Require(stone.session->Content().mineable.contains(5),"Stone component missing");
         stone.Break();
         Require(stone.session->Drops().size()==1 && stone.session->Drops().front().item==ItemAmount{"stone",1},
                 "No ordinary material from player removal");
@@ -148,111 +170,331 @@ namespace {
         tree.world->RegisterTree(origin,std::array{origin,leaf});
         tree.Break();
         const auto canopy = tree.session->Drops();
-        Require(canopy.size()==3 && canopy.back().item==ItemAmount{"oak_seed",1} &&
-                canopy.back().position==glm::vec3(leaf)+.5f,"Seed was not published at its original leaf");
+        Require(canopy.size() >= 2 && canopy[0].item == ItemAmount{"oak_log",1} &&
+                canopy[1].item == ItemAmount{"oak_leaves",1}, "Missing trunk or leaf material");
+        for (size_t i=1; i<canopy.size(); ++i)
+            Require(canopy[i].position == glm::vec3(leaf)+.5f, "Wrong origin for leaf drops");
     }
 
-    void DescriptionIsolation(std::string text, const World::BlockDefinition& direct) {
-        const std::string inline_drop = "drops: [{item: wood, count: 2}]";
-        text.replace(text.find(inline_drop), inline_drop.size(), "loot_table: timber");
-        const auto named = World::BlockDefinition::FromConfig(text);
-        const PlayerPose pose{{-2.5f, 200.9f, .5f}, 0, -20};
-        std::string raw = R"(
+    void SharedBreaking(const World::BlockDefinition& definition) {
+        Fixture f(definition);
+        AdvanceInput held;
+        held.remove = true;
+        const auto tick = [&](double dt, const AdvanceInput& input) {
+            const auto result = f.session->Advance(dt,input);
+            Require(!result.edit && f.session->Drops().empty(), "Early removal");
+            if (result.requires_commit) f.session->CommitFrame(*f.world,result);
+            return result.break_progress;
+        };
+        Require(tick(.1,held)==0, "Charged the start frame");
+        const auto tiny = tick(.00001,held);
+        Require(tiny && *tiny>0 && *tiny<.00001, "Ignored zero-step input");
+        Require(std::abs(tick(5,held).value()-*tiny-.05)<1e-7, "Player used unclipped dt");
+        auto release = held;
+        release.remove_released = true;
+        Require(tick(.1,release)==0, "Re-press inherited progress");
+        Require(tick(.1,held).value()>0 && !tick(.1,{}) && tick(.1,held)==0, "Release did not reset");
+        auto ui = held;
+        ui.allow_interaction = false;
+        Require(tick(.1,held).value()>0 && !tick(.1,ui) && tick(.1,held)==0, "Inventory input broke a block");
+        f.session->Pause();
+        f.session->Resume();
+        Require(tick(6,held)==0 && tick(.1,held).value()>0, "Pause carried player progress");
+        f.world->TryEdit({World::EditOperation::Set,{4,200,1},6});
+        f.world->TryEdit({World::EditOperation::Set,origin,6});
+        Require(tick(.1,held).value()>.09, "Unrelated or unchanged edit cancelled progress");
+        f.world->TryEdit({World::EditOperation::Remove,origin});
+        f.world->TryEdit({World::EditOperation::Set,origin,6});
+        Require(tick(.1,held)==0, "Replacement inherited progress");
+        auto& pose = f.registry.GetComponent<Transform>(f.session->PlayerEntity());
+        pose.position.z = 1.5f;
+        Require(!tick(.1,held), "Lost target still accumulating");
+        f.world->TryEdit({World::EditOperation::Set,{0,200,1},6});
+        Require(tick(.1,held)==0 && tick(.1,held).value()>0, "Failed to acquire new cell");
+        pose.position.z = .5f;
+        Require(tick(.1,held)==0 && tick(.1,held).value()>0, "Changed target inherited progress");
+        auto place = held;
+        place.place = true;
+        Require(!tick(.1,place) && !tick(.1,held) && tick(.1,held)==0, "Placement priority or cooldown");
+
+        NpcConfig worker;
+        worker.position = {-.5f,200.9f,.5f};
+        for (double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+            worker.efficiency = bad;
+            Throws<Rejected>([&]{ f.session->AddNpc(worker); });
+        }
+        worker.efficiency = std::numeric_limits<double>::denorm_min();
+        const auto slow = f.session->AddNpc(worker);
+        Throws<Rejected>([&]{ f.session->StartHarvest(slow,origin); });
+        f.session->RemoveNpc(slow);
+        worker.efficiency = 2;
+        const auto actor = f.session->AddNpc(worker);
+        f.session->StartHarvest(actor,origin);
+        Require(f.session->InspectNpc(actor).action.duration_seconds==1, "NPC efficiency ignored");
+        for (int i=0; i<15 && f.world->QueryBlock(origin).block.block_id==6; ++i) tick(.1,held);
+        Require(f.session->InspectNpc(actor).action.phase==ActionPhase::Succeeded &&
+                f.session->Drops().size()==1, "Incomplete player action reserved the block");
+        const auto after = f.session->Advance(.1,held);
+        Require(!after.break_progress && !after.edit, "Progress survived NPC removal");
+        f.session->CommitFrame(*f.world,after);
+
+        Fixture unbound(definition, {}, rules, close_pose, {});
+        const auto human = unbound.Add();
+        unbound.session->StartHarvest(human,origin);
+        Require(unbound.session->InspectNpc(human).action.failure == ActionFailure::Unharvestable,
+                "No component should mean no target");
+        for (int i=0; i<25; ++i) {
+            const auto frame = unbound.session->Advance(.1,held);
+            Require(!frame.break_progress && !frame.edit,"Player bypassed missing component");
+            unbound.session->CommitFrame(*unbound.world,frame);
+        }
+    }
+
+    void PoolSelection(const World::BlockDefinition& definition, std::string blocks) {
+        using Detail::NpcDiagnosticsAdapter;
+        Fixture base(definition);
+        const auto& products = base.session->Content().products.at(7);
+        const auto& pools = products.appended;
+        Require(!products.has_base && pools.size()==3, "Expected three leaf pools and default material");
+        for (auto cause : {World::RemovalCause::Direct, World::RemovalCause::AutoClear}) {
+            const bool direct = cause==World::RemovalCause::Direct;
+            const World::RemovalCell original{{},true,cause};
+            for (const auto& pool : pools)
+                Require(!NpcDiagnosticsAdapter::Sample(pool, {{},false,cause},{}), "Placed leaf drew loot");
+            Require(!NpcDiagnosticsAdapter::Sample(pools[direct ? 2 : 1], original, {}),
+                    "Wrong removal cause drew a stick");
+            const unsigned slots = direct ? 2 : 20;
+            unsigned seeds=0, sticks=0, both=0;
+            for (std::uint64_t a=0; a<20; ++a) for (std::uint64_t b=0; b<slots; ++b) {
+                const auto seed = NpcDiagnosticsAdapter::Sample(pools[0],original,std::array{a});
+                const auto stick = NpcDiagnosticsAdapter::Sample(pools[direct ? 1 : 2],original,std::array{b});
+                if (seed) {
+                    ++seeds;
+                    Require(*seed==ItemAmount{"oak_seed",1}, "Incorrect seed entry");
+                }
+                if (stick) {
+                    ++sticks;
+                    Require(*stick==ItemAmount{"stick",1}, "Incorrect stick entry");
+                }
+                if (seed && stick) ++both;
+            }
+            Require(seeds==slots && sticks==20 && both==1, "Incorrect independent leaf probabilities");
+        }
+        const std::array docs{ContentDocument{"pools", Data::LoadYaml(R"(
+block_components: [{target: oak_log, components: {mineable: {hardness: 0.5}}}]
+block_tags: [{id: logs, members: [oak_log]}]
 loot_tables:
   - id: timber
-    pools: [{entries: [{item: wood, count: 2}]}]
-  - id: foliage
+    pools: [{entries: [{item: stone, count: 2}]}]
+  - id: extra
     pools:
-      - entries: [{item: oak_leaves}]
-      - condition: original_tree_leaf
-        entries: [{item: oak_seed, weight: 1}, {empty: true, weight: 19}]
-  - id: additional
-    pools: [{entries: [{item: fruit, count: 3}]}]
+      - entries: [{item: fruit, count: 3}]
+      - entries: [{empty: true}]
+  - id: ranged
+    pools:
+      - entries: [{empty: true, weight: 3}, {item: stick, count: {min: 2, max: 5}, weight: 2}]
 bindings:
-  - {target: oak_leaves, loot_table: foliage}
-  - {target: oak_log, loot_table: additional, mode: append}
-)";
-        const World::BlockCoord leaf{0,201,0}, replaced{1,201,0}, placed{2,201,0};
-        const World::BlockCoord neighbor{3,200,0}, neighbor_leaf{3,201,0};
-        for (unsigned weight : {1, 2}) {
-            raw.replace(raw.find("weight: ") + 8, 1, std::to_string(weight));
-            const std::array docs{ContentDocument{"trees.yaml", Data::LoadYaml(raw)}};
-            for (const auto* definition : {&direct, &named}) {
-                Fixture npc(*definition, {}, rules, pose, docs);
-                NpcConfig worker;
-                worker.order_key = 1;
-                worker.efficiency = 2;
-                worker.position = {-.5f, 200.9f, .5f};
-                const auto actor = npc.session->AddNpc(worker);
-                npc.session->StartHarvest(actor, origin);
-                Require(npc.session->InspectNpc(actor).action.duration_seconds == .25, "Altered harvest efficiency");
-                const auto frame = npc.Ready(actor);
-                npc.session->CommitFrame(*npc.world, frame);
-                Throws<Rejected>([&]{ npc.session->CommitFrame(*npc.world, frame); });
-                const auto piles = npc.session->Drops();
-                Require(piles.size() == 1 && piles[0].item == ItemAmount{"wood",2}, "Unexpected table execution");
-                npc.WaitForPickup();
-                Require(npc.session->ItemCount(actor, "wood") == 2 && npc.session->Drops().empty(), "Pickup changed");
+  - {target: oak_log, mode: append, loot_table: extra}
+  - {target: "#logs", mode: append, loot_table: extra}
+)")}};
+        const auto custom = [&](std::string declaration) {
+            auto config = blocks;
+            config.insert(config.find("oak_log:")+8,"\n  "+declaration);
+            return World::BlockDefinition::FromConfig(config);
+        };
+        for (const auto* rule : {"drops: [{item: stone, count: 2}]", "loot_table: timber", "drops: []", ""}) {
+            Fixture f(custom(rule), {}, rules, close_pose, docs);
+            const auto& pool = f.session->Content().tables.at("ranged").front();
+            for (std::uint64_t offset=0; offset<3; ++offset)
+                Require(!NpcDiagnosticsAdapter::Sample(pool, {}, std::array{offset}), "Empty weight lost");
+            for (std::uint64_t count : {2,5}) for (std::uint64_t offset : {3,4})
+                Require(NpcDiagnosticsAdapter::Sample(pool, {}, std::array{offset,count})==ItemAmount{"stick",count},
+                        "Weighted count range is not inclusive");
+            f.Break();
+            const auto piles = f.session->Drops();
+            const bool empty = std::string_view(rule)=="drops: []";
+            Require(piles.size()==(empty ? 1 : 2) && piles.back().item==ItemAmount{"fruit",3},
+                    "Explicit empty, default or duplicate append");
+            if (!empty) Require(piles.front().item==(*rule ? ItemAmount{"stone",2} : ItemAmount{"oak_log",1}),
+                                "Wrong resolved base");
+        }
+        const std::array none{ContentDocument{"none",Data::LoadYaml(R"(
+block_components: [{target: oak_log, components: {mineable: {hardness: 0.5}}}]
+loot_tables: [{id: nothing, pools: [{entries: [{empty: true}]}]}]
+bindings: [{target: oak_log, loot_table: nothing}]
+)")}};
+        auto no_seed = rules;
+        std::erase_if(no_seed.items,[](const auto& item){return item.id=="oak_seed";});
+        Fixture f(definition,{},no_seed,close_pose,none);
+        const auto actor = f.Add();
+        f.session->StartHarvest(actor,origin);
+        const auto frame = f.Ready(actor);
+        f.session->CommitFrame(*f.world,frame);
+        Require(f.world->QueryBlock(origin).block.block_id==1 && f.session->Drops().empty() &&
+                f.session->InspectNpc(actor).action.phase==ActionPhase::Succeeded, "Empty harvest failed");
+        Throws<Rejected>([&]{ f.session->CommitFrame(*f.world, frame); });
+    }
 
-                Fixture f(*definition, {true,{{6,{"fruit",3}}}}, rules, pose, docs);
-                auto set = [&](World::BlockCoord p, World::BlockId id) {
-                    f.world->TryEdit({World::EditOperation::Set, p, id});
-                };
-                set(leaf,7); set(placed,7); set(replaced,7); set(neighbor,6); set(neighbor_leaf,7);
-                f.world->RegisterTree(origin, std::array{origin,leaf});
-                f.world->RegisterTree(neighbor, std::array{neighbor,neighbor_leaf,replaced});
-                f.world->TryEdit({World::EditOperation::Remove,replaced});
-                set(replaced,7);
-                const auto before = f.session->InspectInventory(f.session->PlayerEntity());
-                for (int i = 0; i < 3; ++i) {
-                    const auto& pool = f.session->Content().products.at(7).base.at(1);
-                    Require(pool.original_tree_leaf && pool.total_weight == weight + 19, "Lost leaf eligibility");
+    Data::Value& OakLeafPools(std::vector<ContentDocument>& docs) {
+        for (auto& doc : docs) {
+            const auto& tables = std::as_const(doc.data)["loot_tables"];
+            for (std::size_t i = 0; i < tables.size(); ++i)
+                if (tables[i]["id"].as<std::string>() == "symocraft:oak_leaf_extras")
+                    return doc.data["loot_tables"][i]["pools"];
+        }
+        throw std::runtime_error("Missing oak leaf loot table");
+    }
+
+    void LeafDrops(const World::BlockDefinition& definition) {
+        const PlayerPose pose{{-2.5f,200.9f,.5f},0,-20};
+        const World::BlockCoord log{1,200,0}, other_log{1,200,3}, other_leaf{0,200,3};
+        const std::array<World::BlockCoord,3> leaves{origin,World::BlockCoord{0,200,1},World::BlockCoord{0,200,2}};
+        auto prepare = [&](Fixture& f) {
+            for (auto p : leaves) f.world->TryEdit({World::EditOperation::Set,p,7});
+            f.world->TryEdit({World::EditOperation::Set,log,6});
+            f.world->RegisterTree(log,std::array{log,leaves[2],leaves[1],leaves[0]});
+            f.world->TryEdit({World::EditOperation::Set,other_log,6});
+            f.world->TryEdit({World::EditOperation::Set,other_leaf,7});
+            f.world->RegisterTree(other_log,std::array{other_log,other_leaf});
+        };
+        auto aim = [&](Fixture& f, World::BlockCoord p) {
+            auto& player = f.registry.GetComponent<Transform>(f.session->PlayerEntity());
+            player.position = glm::vec3(p) + glm::vec3(p==log ? 3.5f : -2.5f,.9f,.5f);
+            player.yaw = p==log ? 180.f : 0.f;
+            return f.Aim(p);
+        };
+        const auto submit = [&](Fixture& f, World::BlockCoord p) {
+            const auto frame = aim(f,p);
+            f.session->CommitFrame(*f.world,frame);
+            Throws<Rejected>([&]{ f.session->CommitFrame(*f.world,frame); });
+        };
+        // PLANT-D03: force each extreme through data, not statistical sampling.
+        for (const std::string entry : {"item: oak_seed","empty: true",""}) {
+            auto docs = shipped;
+            auto& pools = OakLeafPools(docs);
+            if (entry.empty()) pools = Data::LoadYaml("[{entries: [{empty: true}]}]");
+            else pools = Data::LoadYaml("[{condition: original_tree_leaf, entries: [{" + entry + "}]}]");
+            for (int direct : {0,1,3}) {
+                Fixture f(definition,{false},rules,pose,docs);
+                prepare(f);
+                for (int i=0;i<direct;++i) submit(f,leaves[i]);
+                submit(f,log);
+                const auto neighbor = f.world->PlanRemoval(f.world->CaptureTarget(other_leaf).value());
+                Require(neighbor.size()==1 && neighbor.front().original_tree_leaf, "Neighbor lost leaf eligibility");
+                std::array<unsigned,3> seeds{};
+                unsigned material = 0;
+                for (const auto& pile : f.session->Drops()) {
+                    if (pile.item.id=="oak_leaves") ++material;
+                    if (pile.item.id!="oak_seed") continue;
+                    const auto p = World::BlockCoord(glm::floor(pile.position));
+                    Require(p.x==0 && p.z>=0 && p.z<3 && pile.item.quantity==1,"Wrong seed origin");
+                    ++seeds[p.z];
                 }
-                Require(f.session->Drops().empty() && f.session->InspectInventory(before.actor) == before,
-                        "Reading a table changed game state");
-                f.Break();
-                const auto canopy = f.session->Drops();
-                Require(canopy.size() == 4 && canopy[0].item == ItemAmount{"wood",2} &&
-                        canopy[1].item == ItemAmount{"fruit",3} && canopy[2].item == ItemAmount{"oak_leaves",1} &&
-                        canopy[3].item == ItemAmount{"oak_seed",1} && canopy[3].position == glm::vec3(leaf)+.5f,
-                        "Extra pool executed or tree drops changed");
-                Require(f.world->QueryBlock(leaf).block.block_id == 1, "Original leaf not cleared");
-                for (const auto p : {placed, replaced, neighbor_leaf}) {
-                    const auto plan = f.world->PlanRemoval(*f.world->CaptureTarget(p));
-                    Require(plan.size() == 1 && plan[0].target.block_id == 7 &&
-                            (p == neighbor_leaf || !plan[0].seed), "Tree membership leaked");
-                }
-            }
-            for (bool original : {false,true}) {
-                Fixture manual(named, {}, rules, pose, docs);
-                manual.world->TryEdit({World::EditOperation::Set,origin,7});
-                if (original) {
-                    manual.world->TryEdit({World::EditOperation::Set,neighbor,6});
-                    manual.world->RegisterTree(neighbor,std::array{neighbor,origin});
-                }
-                manual.Break();
-                const auto drops = manual.session->Drops();
-                Require(drops.size() == (original ? 2u : 1u) && drops.front().item == ItemAmount{"oak_leaves",1} &&
-                        (!original || drops.back().item == ItemAmount{"oak_seed",1}), "Manual leaf drop changed");
+                Require(material==3, "Lost leaf material");
+                for (auto count : seeds) Require(count==unsigned(entry=="item: oak_seed"), "Hidden seed quota");
             }
         }
-        for (const std::string pools : {"[{entries: [{item: wood}, {empty: true}]}]",
-                 "[{entries: [{item: wood, count: {min: 1, max: 2}}]}]",
-                 "[{entries: [{item: wood}]}, {entries: [{item: stick}]}]"}) {
-            const std::array docs{ContentDocument{"valid.yaml", Data::LoadYaml("loot_tables: [{id: timber, pools: " + pools + "}]")}};
-            ECS::Registry registry;
-            Register(registry);
-            const auto world = World::VoxelWorld::Create(named, {424242, 2, false}, nullptr, true);
-            const auto only_data = SimulationSession::Create(registry, *world, pose, rules, {}, docs);
-            Require(only_data->Content().tables.contains("timber"), "Disabled drops rejected valid content");
-            try { Fixture unsupported(named, {}, rules, pose, docs); }
-            catch (const Rejected& error) {
-                Require(std::string_view(error.what()).find("fixed harvest product") != std::string_view::npos,
-                        "Missing compatibility diagnostic");
-                continue;
+
+        // The same first draw must be used after a rejected whole-canopy attempt.
+        using Fault = Detail::DropFault;
+        auto trial = [&](Fault fault, unsigned direct, unsigned seed) {
+            Fixture f(definition,{false},rules,pose,shipped,seed);
+            prepare(f);
+            for (unsigned i=0;i<direct;++i) submit(f,leaves[i]);
+            if (fault!=Fault::None) {
+                const auto target = *f.world->CaptureTarget(log);
+                const auto before = f.world->PlanRemoval(target);
+                const auto frame = aim(f,log);
+                Detail::NpcDiagnosticsAdapter::Inject(*f.session,fault);
+                f.session->CommitFrame(*f.world,frame);
+                Require(f.world->PlanRemoval(target)==before && f.session->Drops().empty(),
+                        "Failed canopy removal leaked changes");
             }
-            throw std::runtime_error("Ambiguous or variable harvest product silently accepted");
+            submit(f,log);
+            // A later removal also checks the random stream after publication.
+            f.world->TryEdit({World::EditOperation::Set,log,6});
+            f.world->TryEdit({World::EditOperation::Set,origin,7});
+            f.world->RegisterTree(log,std::array{log,origin});
+            submit(f,origin);
+            std::vector<std::pair<std::string,int>> results;
+            for (const auto& pile : f.session->Drops())
+                results.emplace_back(pile.item.id,int(std::floor(pile.position.z)));
+            return results;
+        };
+        // Pick deterministic inputs with a seed only at the second leaf. Each
+        // original also consumes its own stick draw, even on automatic removal.
+        for (unsigned direct : {0,1,3}) {
+            for (unsigned seed=1;;++seed) {
+                Require(seed<1000,"No controlled sequence found");
+                std::mt19937_64 rng(seed);
+                std::vector<std::pair<std::string,int>> expected;
+                unsigned hits=0;
+                for (int i=0;i<4;++i) {
+                    if (i==int(direct)) expected.emplace_back("oak_log",0);
+                    const int z=i%3;
+                    expected.emplace_back("oak_leaves",z);
+                    if (std::uniform_int_distribution<std::uint64_t>(0,19)(rng)==0) {
+                        hits |= 1u<<i;
+                        expected.emplace_back("oak_seed",z);
+                    }
+                    const bool manual = i<int(direct) || i==3;
+                    if (std::uniform_int_distribution<std::uint64_t>(0,manual ? 1 : 19)(rng)==0)
+                        expected.emplace_back("stick",z);
+                }
+                if (hits!=2) continue;
+                Require(trial(Fault::None,direct,seed)==expected,"Wrong leaf draw sequence");
+                if (!direct) for (auto fault : {Fault::Overflow,Fault::RejectRemoval})
+                    Require(trial(fault,direct,seed)==expected,"Retry changed random state");
+                break;
+            }
         }
+
+        // PLANT-D04: even guaranteed rolls must exclude a replacement and a placed leaf.
+        auto docs = shipped;
+        OakLeafPools(docs) = Data::LoadYaml(R"(
+- {condition: original_tree_leaf, entries: [{item: oak_seed}]}
+- {condition: original_tree_leaf, removal: direct, entries: [{item: stick}]}
+)");
+        for (bool original : {false,true}) {
+            Fixture f(definition,{false},rules,pose,docs);
+            prepare(f);
+            if (!original) {
+                f.world->TryEdit({World::EditOperation::Remove,origin});
+                f.world->TryEdit({World::EditOperation::Set,origin,7});
+            }
+            const auto actor = f.Add();
+            f.session->StartHarvest(actor,origin);
+            f.session->CommitFrame(*f.world,f.Ready(actor));
+            const auto items = f.session->Drops();
+            Require(items.size()==(original ? 3 : 1) && items[0].item==ItemAmount{"oak_leaves",1},
+                    "NPC leaf eligibility");
+            if (original) Require(items[1].item==ItemAmount{"oak_seed",1} &&
+                                  items[2].item==ItemAmount{"stick",1},"Missing simultaneous outcomes");
+        }
+    }
+
+    void LogRoundTrip(const World::BlockDefinition& definition) {
+        auto empty = rules;
+        empty.initial_player.clear();
+        empty.initial_bindings.clear();
+        Fixture f(definition,{},empty,{{-1.35f,200.9f,.5f},0,-24});
+        f.world->TryEdit({World::EditOperation::Set,{1,200,0},5});
+        const auto player = f.session->PlayerEntity();
+        f.Break();
+        Require(f.session->Drops().size()==1 && f.session->ItemCount(player,"oak_log")==0, "Instant credit");
+        f.WaitForPickup();
+        Require(f.session->ItemCount(player,"oak_log")==1 &&
+                f.session->EditInventory(f.session->VersionOf(player),{EditKind::Bind,{0,0}})==InventoryError::None,
+                "Log cannot be selected after pickup");
+        f.Step();
+        AdvanceInput place;
+        place.place=true;
+        const auto frame=f.session->Advance(.1,place);
+        Require(frame.edit && frame.edit->position==origin && frame.edit->id==6, "Log not placeable");
+        f.session->CommitFrame(*f.world,frame);
+        Require(f.world->QueryBlock(origin).block.block_id==6 && !f.session->ItemCount(player,"oak_log"),
+                "Log failed to round-trip");
     }
 
     void ExplicitPlacement(const World::BlockDefinition& definition, const std::filesystem::path& root) {
@@ -279,7 +521,7 @@ bindings:
         f.Step();
         use.place = false;
         use.remove = true;
-        frame = session.Advance(.1, use);
+        frame = f.Aim(target);
         Require(frame.edit && frame.edit->position == target, "Stone not targeted");
         session.CommitFrame(*f.world, frame);
         const auto drops = session.Drops();
@@ -313,7 +555,7 @@ bindings:
         oak.Step();
         intent.place = false;
         intent.remove = true;
-        frame = oak.session->Advance(.1,intent);
+        frame = oak.Aim(placed);
         Require(frame.edit && frame.edit->position==placed, "Did not hit placed block");
         oak.session->CommitFrame(*oak.world,frame);
         Require(oak.session->Drops().size()==1 && oak.session->Drops()[0].item==ItemAmount{"oak_planks",1} &&
@@ -355,7 +597,7 @@ bindings:
                     f.world->QueryBlock(last.edit->position).block.block_id==5 &&
                     pickups.size()==1 && pickups[0].actor==player && pickups[0].item==ItemAmount{"stone",1} &&
                     f.session->InspectNpc(npc).action.phase==ActionPhase::Succeeded &&
-                    f.session->Drops().size()==1 && f.session->Drops().front().item==ItemAmount{"wood",2},
+                    f.session->Drops().size()==1 && f.session->Drops().front().item==ItemAmount{"oak_log",1},
                     "Player debit, NPC harvest and old pickup are out of order");
             return;
         }
@@ -430,7 +672,7 @@ bindings:
         Require(f.session->Drops().size()==1 && !f.session->Drops()[0].checked,"Collected through new block");
         f.world->TryEdit({World::EditOperation::Remove,origin});
         f.WaitForPickup();
-        Require(f.session->Drops().empty() && f.session->ItemCount(f.session->PlayerEntity(),"wood")==2,
+        Require(f.session->Drops().empty() && f.session->ItemCount(f.session->PlayerEntity(),"oak_log")==1,
                 "Unblocked pile did not reach nearby player");
     }
 
@@ -459,23 +701,23 @@ bindings:
                 f.session->ItemCount(first,"fruit")==12 && f.session->ItemCount(second,"fruit")==7,
                 "Failed to collect the remainder exactly once");
         f.Step();
-        Require(f.session->Drops().size()==1 && f.session->Drops()[0].item==ItemAmount{"wood",2} &&
-                f.session->LastPickups().empty(),"Full inventory discarded wood");
+        Require(f.session->Drops().size()==1 && f.session->Drops()[0].item==ItemAmount{"oak_log",1} &&
+                f.session->LastPickups().empty(),"Full inventory discarded log");
         Require(f.session->TransferInventory(f.session->VersionOf(cutter),Transfer::Take,
                 std::array{ItemAmount{"stone",32}})==InventoryError::None,"Cannot release space");
         f.Step();
-        Require(f.session->Drops().empty() && f.session->ItemCount(cutter,"wood")==2,"Space release ignored");
+        Require(f.session->Drops().empty() && f.session->ItemCount(cutter,"oak_log")==1,"Space release ignored");
 
         Fixture contest(definition);
-        const auto winner=contest.Add(1,{-.5f,200.9f,.5f},NpcKind::Human,{{"wood",3}});
-        const auto loser=contest.Add(2,{1.5f,200.9f,.5f},NpcKind::Human,{{"wood",4}});
+        const auto winner=contest.Add(1,{-.5f,200.9f,.5f},NpcKind::Human,{{"oak_log",3}});
+        const auto loser=contest.Add(2,{1.5f,200.9f,.5f},NpcKind::Human,{{"oak_log",4}});
         contest.session->StartHarvest(winner,origin);
         contest.session->StartHarvest(loser,origin);
         contest.session->CommitFrame(*contest.world,contest.Ready(winner));
         contest.registry.GetComponent<Transform>(loser).position.x=1.25f;
         contest.WaitForPickup();
         Require(contest.session->InspectNpc(loser).action.phase==ActionPhase::Failed &&
-                contest.session->InspectNpc(loser).resources[0].quantity==6 &&
+                contest.session->InspectNpc(loser).resources[0].quantity==5 &&
                 contest.session->InspectNpc(winner).resources[0].quantity==3 &&
                 contest.session->LastPickups()[0].actor==loser,"Credited cutter instead of nearer collector");
     }
@@ -485,7 +727,7 @@ bindings:
         config.initial_player.clear();
         config.initial_bindings.clear();
         config.columns = config.rows = 1;
-        for (auto& item : config.items) if (item.id=="wood") item.stack_limit=2;
+        for (auto& item : config.items) if (item.id=="oak_log") item.stack_limit=2;
         Fixture f(definition,{true,{{6,{"stone",1}}}},config,close_pose);
         const auto player = f.session->PlayerEntity();
         const auto old = f.session->InspectInventory(player);
@@ -494,11 +736,11 @@ bindings:
         f.WaitForPickup();
         Require(published.size()==2 && f.session->LastPickups().size()==1 &&
                 f.session->LastPickups()[0].drop==published[0].id && f.session->Drops().size()==1 &&
-                f.session->Drops()[0].id==published[1].id && f.session->ItemCount(player,"wood")==2 &&
+                f.session->Drops()[0].id==published[1].id && f.session->ItemCount(player,"oak_log")==1 &&
                 old.stock.totals.empty() && f.session->EditInventory(old.Version(),{})==InventoryError::Stale,
                 "Last cell was spent twice or old snapshot changed");
         config.rows=4;
-        config.initial_player={{"wood",2}};
+        config.initial_player={{"oak_log",2}};
         config.npc_cells=4;
         Fixture rotated(definition,{true,{{6,{"stick",1}}}},config,close_pose);
         rotated.Break();
@@ -507,7 +749,7 @@ bindings:
                 "Pickup ignored rotatable space");
         config.rows=1;
         config.columns=8;
-        config.initial_player={{"wood",6}};
+        config.initial_player={{"oak_log",6}};
         Fixture split(definition,{true,{{6,{"chest",1}}}},config,close_pose);
         const auto farther=split.Add(1,{2.25f,200.9f,.5f});
         const auto move = [&](int from, int to) {
@@ -530,7 +772,7 @@ bindings:
         blocked.world->TryEdit({World::EditOperation::Set,{1,200,0},5});
         for(int i=0;i<8;++i) blocked.Step();
         Require(blocked.session->Drops().size()==1 && blocked.session->Drops()[0].checked &&
-                blocked.session->ItemCount(zombie,"wood")==0 && blocked.session->ItemCount(behind,"wood")==0,
+                blocked.session->ItemCount(zombie,"oak_log")==0 && blocked.session->ItemCount(behind,"oak_log")==0,
                 "Observer, zombie or occluded NPC collected");
         const auto frame=blocked.Advance();
         blocked.session->RemoveNpc(behind);
@@ -555,7 +797,7 @@ bindings:
 
     void BoundedBacklog(const World::BlockDefinition& definition) {
         DropSettings settings;
-        settings.extras.assign(511,{6,{"wood",2}});
+        settings.extras.assign(511,{6,{"oak_log",2}});
         auto config=rules;
         config.npc_cells=1;
         Fixture f(definition,settings,config);
@@ -644,14 +886,14 @@ bindings:
             const auto loser=f.session->InspectNpc(second);
             Require(winner.action.phase==ActionPhase::Succeeded && winner.resources.empty() &&
                     f.session->InspectInventory(first)==inventory && f.session->Drops().size()==1 &&
-                    f.session->Drops()[0].item==ItemAmount{"wood",2}, "Expected exactly one uncredited pile");
+                    f.session->Drops()[0].item==ItemAmount{"oak_log",1}, "Expected exactly one uncredited pile");
             Require(loser.action.phase==ActionPhase::Failed && loser.resources.empty(), "Loser received resources");
             Throws<Rejected>([&] { f.session->CommitFrame(*f.world,frame); });
             f.WaitForPickup();
             Require(f.session->LastPickups().front().actor==first, "Tied collectors did not use scene key");
             for (unsigned i=0;i<4;++i) f.Step();
-            Require(f.session->InspectNpc(first).resources[0].quantity==2, "Repeated advance credited a terminal action");
-            Require(f.session->ItemCount(first,"wood")==2 && f.session->InspectInventory(second).stock.totals.empty() &&
+            Require(f.session->InspectNpc(first).resources[0].quantity==1, "Repeated advance credited a terminal action");
+            Require(f.session->ItemCount(first,"oak_log")==1 && f.session->InspectInventory(second).stock.totals.empty() &&
                     f.session->Drops().empty(), "Inventory does not match collected pile");
         }
     }
@@ -710,17 +952,20 @@ bindings:
     void PlayerPriority(const World::BlockDefinition& definition, bool reject_player) {
         Fixture f(definition);
         const auto human=f.Add();
-        f.session->StartHarvest(human,{0,200,0});
+        f.Step(); // Establish ground contact before both actors begin.
+        f.session->StartHarvest(human,origin);
         for (unsigned frame=0;frame<30;++frame) {
-            const auto prior=f.session->InspectNpc(human).action;
             AdvanceInput intent;
-            intent.remove=prior.phase==ActionPhase::Harvesting && prior.elapsed_seconds+.10001>=prior.duration_seconds;
+            intent.remove = true;
             const auto result=f.session->Advance(.1,intent);
-            if (intent.remove && reject_player)
+            const auto action=f.session->InspectNpc(human).action;
+            Require(result.break_progress && std::abs(*result.break_progress -
+                    action.elapsed_seconds/action.duration_seconds)<1e-8, "Player/NPC clock mismatch");
+            if (result.edit && reject_player)
                 Detail::NpcDiagnosticsAdapter::Inject(*f.session,Detail::DropFault::RejectRemoval);
             f.session->CommitFrame(*f.world,result);
-            if (intent.remove) {
-                Require(result.edit.has_value(), "Player priority fixture did not hit target");
+            if (result.edit) {
+                Require(action.phase==ActionPhase::Ready, "NPC was not ready with player");
                 const auto npc=f.session->InspectNpc(human);
                 Require(npc.action.phase==(reject_player ? ActionPhase::Succeeded : ActionPhase::Failed) &&
                         f.session->LastPlayerFailure()==(reject_player ? ActionFailure::WorldRejected : ActionFailure::None) &&
@@ -780,12 +1025,12 @@ bindings:
         f.WaitForPickup();
         const auto completed = f.session->NpcDisplays().front();
         Require(completed.action.phase == ActionPhase::Succeeded && completed.resources.size() == 1 &&
-                completed.resources.front().quantity == 2 && ready.resources.empty() &&
+                completed.resources.front().quantity == 1 && ready.resources.empty() &&
                 ready.action.phase == ActionPhase::Ready, "Display result was aliased or not committed");
         ready.resources.push_back({"fake", 999});
         f.Step();
         const auto idle = f.session->NpcDisplays().front();
-        Require(idle.horizontal_distance == completed.horizontal_distance && idle.resources.front().quantity == 2 &&
+        Require(idle.horizontal_distance == completed.horizontal_distance && idle.resources.front().quantity == 1 &&
                 idle.resources.size() == 1, "Display copy mutated production state or idle motion");
         Fixture next(definition);
         next.Add();
@@ -831,12 +1076,15 @@ int main(int argc,char** argv) {
                                                 Data::LoadYamlFile(configs / "items.yaml"));
         std::ifstream file(argv[1],std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(file)),{});
-        const auto place=text.find("oak_log:");
-        Require(place!=std::string::npos,"Missing oak log fixture");
-        text.insert(place+8,"\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]");
+        shipped = {{"items.yaml", Data::LoadYamlFile(configs / "content/items.yaml")},
+                   {"blocks.yaml", Data::LoadYamlFile(configs / "content/blocks.yaml")}};
         const auto definition=World::BlockDefinition::FromConfig(text);
+        SharedBreaking(definition);
+        PoolSelection(definition,text);
+        LeafDrops(definition);
+        LogRoundTrip(definition);
+        DefaultMaterialDrops(definition);
         DropAssembly(definition);
-        DescriptionIsolation(text, definition);
         ExplicitPlacement(definition, configs);
         BuildingAndPickup(definition);
         CommitFaults(definition);

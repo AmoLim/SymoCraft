@@ -80,15 +80,7 @@ namespace SymoCraft::World {
     void VoxelWorld::ValidateTextureLayers(std::size_t count) const { impl_->definition.ValidateTextureLayers(count); }
     std::size_t VoxelWorld::ChunkCount() const noexcept { return impl_->chunks.size(); }
     WorldId VoxelWorld::Identity() const noexcept { return impl_->identity; }
-    std::optional<HarvestTarget> VoxelWorld::CaptureHarvestTarget(BlockCoord position) const
-    {
-        if (!impl_->track_harvest_targets) throw std::logic_error("Harvest target tracking is disabled");
-        const auto query = QueryBlock(position);
-        if (query.status != BlockQueryStatus::Found) return std::nullopt;
-        const auto rule = DescribeBlock(query.block.block_id);
-        if (!rule || !rule->break_time) return std::nullopt;
-        return CaptureTarget(position);
-    }
+    std::uint32_t VoxelWorld::GenerationSeed() const noexcept { return impl_->settings.seed; }
     std::optional<HarvestTarget> VoxelWorld::CaptureTarget(BlockCoord position) const
     {
         if (!impl_->track_harvest_targets) throw std::logic_error("Target tracking is disabled");
@@ -105,14 +97,6 @@ namespace SymoCraft::World {
         if (query.status != BlockQueryStatus::Found || query.block.block_id != target.block_id) return false;
         const auto found = impl_->cell_revisions.find({target.position.x, target.position.y, target.position.z});
         return target.revision == (found == impl_->cell_revisions.end() ? Revision{1} : found->second);
-    }
-    EditResult VoxelWorld::TryHarvestRemove(const HarvestTarget& target)
-    {
-        impl_->EnsureMutable();
-        if (!IsHarvestTargetValid(target)) return {EditStatus::Rejected, EditRejection::StaleTarget};
-        const auto rule = DescribeBlock(target.block_id);
-        if (!rule || !rule->break_time) return {EditStatus::Rejected, EditRejection::StaleTarget};
-        return TryRemove(PlanRemoval(target));
     }
     EditResult VoxelWorld::TryEdit(EditRequest request)
     {

@@ -23,7 +23,7 @@ namespace {
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
         InventoryConfig config;
-        config.items = {{"stone"}, {"wood"}};
+        config.items = {{"stone"}, {"stick"}};
         config.items.front().block_placer = BlockPlacer{"stone"};
         config.initial_player = {{"stone",1}};
         config.initial_bindings = {"stone"};
@@ -69,22 +69,25 @@ int main(int argc, char** argv) {
         Require(argc == 2, "Expected block definition path");
         std::ifstream input(argv[1], std::ios::binary);
         const std::string base{std::istreambuf_iterator<char>(input), {}};
-        const std::string entry = "\nresource_block:\n  id: 12\n  side: 2\n  top: 2\n  bottom: 2\n  isSolid: true\n  isTransparent: false\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]\n";
-        Require(!BlockDefinition::FromConfig(base).Find(6)->break_time, "Old definition gained a harvest rule");
+        const std::string entry = "\nresource_block:\n  id: 12\n  side: 2\n  top: 2\n  bottom: 2\n  isSolid: true\n  isTransparent: false\n  drops: [{item: stick, count: 2}]\n";
         const auto definition = BlockDefinition::FromConfig(base + entry);
-        const auto rule = definition.Find(12)->break_time;
         const auto loot = definition.LootDeclaration(12);
-        Require(rule == 0.5 && loot && loot->drops.size() == 1 && loot->drops[0].item == "wood" &&
+        Require(loot && loot->drops.size() == 1 && loot->drops[0].item == "stick" &&
                 loot->drops[0].minimum == 2 && loot->drops[0].maximum == 2, "Block fields differ");
         Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(base + entry + "  harvest: {}\n"); });
         Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(base + entry + "  loot_table: invalid\n"); });
         auto air = base;
         air.insert(air.find("air_block:") + 10, "\n  break_time: 1");
         Throws<std::runtime_error>([&]{ BlockDefinition::FromConfig(air); });
-        for (const auto bad : {"0", "-1", ".nan", ".inf"}) {
-            auto invalid = entry;
-            invalid.replace(invalid.find("break_time: 0.5"), 15, std::string("break_time: ") + bad);
-            Throws<std::runtime_error>([&] { BlockDefinition::FromConfig(base + invalid); });
+        for (const auto bad : {"0.5", "0", "-1", ".nan", ".inf", "null"}) {
+            try {
+                BlockDefinition::FromConfig(base + entry + "  break_time: " + bad + "\n");
+                Require(false, "Accepted retired field");
+            } catch (const std::runtime_error& error) {
+                const std::string message = error.what();
+                Require(message.find("resource_block") != message.npos && message.find("break_time") != message.npos &&
+                        message.find("mineable") != message.npos, "Missing migration diagnostic");
+            }
         }
         for (const auto bad : {"0", "-1", "18446744073709551616"}) {
             auto invalid = entry;
@@ -96,16 +99,16 @@ int main(int argc, char** argv) {
         PlacementAtRevisionLimit(*other);
         const BlockCoord target{0, 200, 0};
         world->TryEdit({EditOperation::Set, target, 12});
-        auto token = *world->CaptureHarvestTarget(target);
+        auto token = *world->CaptureTarget(target);
         Require(world->IsHarvestTargetValid(token) && !other->IsHarvestTargetValid(token), "World identity mismatch accepted");
         world->TryEdit({EditOperation::Set, {1, 200, 0}, 12});
         Require(world->TryEdit({EditOperation::Set, target, 12}).status == EditStatus::Unchanged &&
                 world->IsHarvestTargetValid(token), "Unrelated/no-op edit invalidates original target");
-        Require(world->TryHarvestRemove(token).status == EditStatus::Changed, "Conditional remove failed");
-        Require(world->TryHarvestRemove(token).rejection == EditRejection::StaleTarget, "Duplicate remove accepted");
+        Require(world->TryRemove(world->PlanRemoval(token)).status == EditStatus::Changed, "Conditional remove failed");
+        Require(world->TryRemove(world->PlanRemoval(token)).rejection == EditRejection::StaleTarget, "Duplicate remove accepted");
         world->TryEdit({EditOperation::Set, target, 12});
         Require(!world->IsHarvestTargetValid(token), "Same-type replacement resurrected target");
-        token = *world->CaptureHarvestTarget(target);
+        token = *world->CaptureTarget(target);
         auto& chunk = WorldTestAccess::Chunk(*world, {0, 0});
         const auto content = chunk.content_revision;
         const auto mesh = chunk.mesh_input_revision;
@@ -120,12 +123,12 @@ int main(int argc, char** argv) {
                 world->IsHarvestTargetValid(token), "Allocation failure partially committed cell versions");
         const auto old_revision = chunk.content_revision;
         chunk.content_revision = std::numeric_limits<Revision>::max();
-        Throws<std::overflow_error>([&] { world->TryHarvestRemove(token); });
+        Throws<std::overflow_error>([&] { world->TryRemove(world->PlanRemoval(token)); });
         Require(world->IsHarvestTargetValid(token) && chunk.mesh_input_revision == mesh, "World revision exhaustion changed target");
         chunk.content_revision = old_revision;
         WorldTestAccess::ExhaustHarvestRevision(*world, target);
-        auto exhausted = *world->CaptureHarvestTarget(target);
-        Throws<std::overflow_error>([&] { world->TryHarvestRemove(exhausted); });
+        auto exhausted = *world->CaptureTarget(target);
+        Throws<std::overflow_error>([&] { world->TryRemove(world->PlanRemoval(exhausted)); });
         Require(world->IsHarvestTargetValid(exhausted) && chunk.content_revision == old_revision,
                 "Single-cell revision exhaustion partially committed");
         const BlockCoord log{15,210,0}, leaf{16,212,0}, replacement{15,212,1}, adjacent{17,212,0};
@@ -155,33 +158,31 @@ int main(int argc, char** argv) {
                 "Wrong cross-chunk tree change");
 
         const std::array crown{log,leaf,replacement,adjacent};
-        std::array<unsigned,3> selected{};
-        unsigned pairs=0;
-        for(int round=0;round<600;++round) {
-            for(const auto p:crown) set(p,p==log ? BlockId{6}:BlockId{7});
-            world->RegisterTree(log,crown);
-            const auto all=world->PlanRemoval(world->CaptureTarget(log).value());
-            unsigned count=0;
-            for(unsigned i=1;i<4;++i) {
-                const auto single=world->PlanRemoval(all[i].target);
-                Require(single.size()==1 && single.front()==all[i],"Redrew seed");
-                selected[i-1]+=all[i].seed;
-                count+=all[i].seed;
-                if(i==1) world->TryRemove(single);
-            }
-            Require(count==1 || count==2,"Wrong seed count");
-            pairs+=count==2;
-            const auto rest=world->PlanRemoval(all.front().target);
-            Require(rest.size()==3 && rest[1]==all[2] && rest[2]==all[3],"Split crown changed");
-            world->TryRemove(rest);
+        for (auto p : crown) set(p, p==log ? BlockId{6} : BlockId{7});
+        world->RegisterTree(log,crown);
+        const auto all=world->PlanRemoval(world->CaptureTarget(log).value());
+        Require(all.size()==4 && all==world->PlanRemoval(all.front().target) &&
+                !all.front().original_tree_leaf && all.front().cause==RemovalCause::Direct, "Unexpected trunk plan");
+        for (size_t i=1;i<all.size();++i) {
+            const auto single=world->PlanRemoval(all[i].target);
+            Require(all[i].original_tree_leaf && all[i].cause==RemovalCause::AutoClear &&
+                    single.size()==1 && single.front().original_tree_leaf &&
+                    single.front().cause==RemovalCause::Direct, "Wrong leaf facts");
         }
-        Require(pairs>240 && pairs<360,"Biased count");
-        for(auto n:selected) Require(n>240 && n<360,"Biased leaf choice");
+        auto invalid = all;
+        invalid.back().original_tree_leaf = false;
+        Require(!world->TryRemove(invalid).Accepted(), "Accepted stale leaf facts");
+        world->TryRemove(world->PlanRemoval(all[1].target));
+        const auto rest=world->PlanRemoval(all.front().target);
+        Require(rest.size()==3 && rest[1]==all[2] && rest[2]==all[3],"Split crown changed");
+        world->TryRemove(rest);
         set(log,6); world->RegisterTree(log,std::array{log});
-        Require(!world->PlanRemoval(*world->CaptureTarget(log)).front().seed,"Bare trunk seed");
+        Require(world->PlanRemoval(*world->CaptureTarget(log)).size()==1,"Bare trunk cleared leaves");
         world->TryEdit({EditOperation::Remove,log});
-        set(log,6);set(leaf,7);world->RegisterTree(log,std::array{log,leaf});
-        Require(world->PlanRemoval(*world->CaptureTarget(leaf)).front().seed,"Single remaining leaf");
+        set(log,6); set(leaf,7);
+        Require(!world->PlanRemoval(*world->CaptureTarget(leaf)).front().original_tree_leaf,"Placed leaf is original");
+        world->RegisterTree(log,std::array{log,leaf});
+        Require(world->PlanRemoval(*world->CaptureTarget(leaf)).front().original_tree_leaf,"Single remaining leaf");
         const Generation::Settings forest{424242,4,true};
         auto natural=VoxelWorld::Create(definition,forest,nullptr,true);
         auto original=VoxelWorld::Create(definition,forest);
@@ -196,8 +197,8 @@ int main(int argc, char** argv) {
             auto b=repeat->PlanRemoval(*repeat->CaptureTarget(p));
             Require(a.size()==b.size(),"Natural membership not reproducible");
             for(size_t i=0;i<a.size();++i)
-                Require(a[i].target.position==b[i].target.position && a[i].seed==b[i].seed,
-                        "Natural seed selection changed");
+                Require(a[i].target.position==b[i].target.position && a[i].original_tree_leaf==b[i].original_tree_leaf &&
+                        a[i].cause==b[i].cause, "Natural leaf membership changed");
             ++logs;
             leaves+=static_cast<unsigned>(a.size()-1);
             natural->TryRemove(a); repeat->TryRemove(b);

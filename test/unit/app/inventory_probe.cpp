@@ -21,7 +21,7 @@ namespace {
         int stage{}, initial_width{};
         float sx{}, sy{}, yaw{}, pitch{};
         std::uint64_t revision{};
-        bool complete{};
+        bool complete{}, held_left{};
         void Push(SDL_Event event) { Require(SDL_PushEvent(&event), "Cannot enqueue inventory event"); }
         void KeyTap(SDL_Scancode key, bool repeat = false) {
             SDL_Event event{}; event.type = SDL_EVENT_KEY_DOWN;
@@ -38,6 +38,7 @@ namespace {
             SDL_Event e{}; e.type = SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID = window; e.wheel.y = amount; Push(e);
         }
         void Mouse(Box b, bool down, bool right = false) {
+            if (!right) held_left = down;
             SDL_Event e{}; e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
             e.button.windowID = window; e.button.button = right ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
             e.button.x = (b.x+b.w/2)*sx; e.button.y = (b.y+b.h/2)*sy; e.button.down = down; Push(e);
@@ -204,6 +205,40 @@ namespace {
             case 27:
                 Require(!result.edit && inv.stock.Count("oak_planks")==6 && frame.screenshot,
                         "Repaint repeated debit");
+                Mouse({},true); break;
+            case 28:
+                Require(!result.edit, "Instant player removal");
+                // The smoke frame budget must also cover the cooldown and
+                // actual mining time on high frame rate backends.
+                if (result.break_progress.value_or(0) <= 0) { SDL_Delay(8); --stage; break; }
+                Mouse({},false); Mouse({},true); Mouse({},false); break;
+            case 29:
+                Require(!result.edit && !result.break_progress, "Short click started a break");
+                Mouse({},true); break;
+            case 30:
+                Require(!result.edit && result.break_progress, "Held button was ignored");
+                if (result.break_progress==0) { --stage; break; }
+                Mouse({},false); Mouse({},true); break;
+            case 31:
+                Require(result.break_progress==0 && !result.edit, "Re-press kept prior progress");
+                KeyTap(SDL_SCANCODE_I); break;
+            case 32:
+                Require(ui.open && !result.break_progress && !result.edit, "Mining continued while inventory open");
+                KeyTap(SDL_SCANCODE_I); break;
+            case 33:
+                Require(!ui.open && !result.break_progress && !result.edit, "Closing triggered held button");
+                Mouse({},false); break;
+            case 34:
+                Mouse({},true); break;
+            case 35:
+                Require(result.break_progress==0 && !result.edit, "Reacquired stale progress");
+                break;
+            case 36:
+                Require(result.break_progress.has_value(), "Lost continuous aim");
+                if (!result.edit) { SDL_Delay(8); --stage; break; }
+                Require(result.break_progress==1 && result.edit->operation==World::EditOperation::Remove &&
+                        result.requires_commit && inv.stock.Count("oak_planks")==6, "Timed removal credited inventory");
+                Mouse({},false);
                 complete = true;
                 KeyTap(SDL_SCANCODE_ESCAPE); break;
             default: throw std::runtime_error("Escape did not exit");
@@ -215,7 +250,7 @@ namespace {
 int main(int argc, char** argv) {
     try {
         Require(argc==2, "Specify d3d12, vulkan or opengl");
-        const std::string_view args[]{"--renderer",argv[1],"--smoke-frames","75","--seed","12",
+        const std::string_view args[]{"--renderer",argv[1],"--smoke-frames","480","--seed","12",
                                       "--scene","regression","--checkpoint","positive-x"};
         SymoCraft::Application::Application app(SymoCraft::ParseStartupOptions(args),std::chrono::steady_clock::now());
         app.Initialize();
@@ -235,7 +270,7 @@ int main(int argc, char** argv) {
         SetInventoryProbe([](void* context, const InventoryView& ui, const Simulation::AdvanceResult& result,
                              const Rendering::FrameResult& frame, int w, int h) {
             return static_cast<Probe*>(context)->Observe(ui,result,frame,w,h);
-        }, &probe);
+        }, &probe, &probe.held_left);
         app.Run();
         SetInventoryProbe(nullptr,nullptr);
         Require(probe.complete && app.Shutdown().Succeeded(), "Inventory probe incomplete");

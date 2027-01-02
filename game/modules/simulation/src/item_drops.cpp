@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "item_drops.h"
+#include "loot_roll.h"
 #include "npc_runtime.h"
 #include <symocraft/simulation/component.h>
 #include <algorithm>
@@ -40,43 +41,45 @@ namespace SymoCraft::Simulation::Detail {
         }
     }
 
+    std::optional<ItemAmount> NpcDiagnosticsAdapter::Sample(const LootPool& pool, const World::RemovalCell& cell,
+                                                            std::span<const std::uint64_t> draws) {
+        auto result = Roll(pool, cell, [&](std::uint64_t low, std::uint64_t high) {
+            if (draws.empty() || draws.front() < low || draws.front() > high)
+                throw std::invalid_argument("Missing or out-of-range loot draw");
+            const auto value = draws.front();
+            draws = draws.subspan(1);
+            return value;
+        });
+        if (!draws.empty()) throw std::invalid_argument("Unused loot draw");
+        return result;
+    }
+
     DropRuntime::DropRuntime(const World::VoxelWorld& world, const InventoryConfig& inventory,
-                             const DropSettings& settings, const ContentDefinitions& content) : player_pickup_(settings.player_pickup) {
+                             const DropSettings& settings, const ContentDefinitions& content)
+        : player_pickup_(settings.player_pickup), random_(world.GenerationSeed()) {
         if (!world.TracksTargets()) throw Rejected("Gameplay drops require tracked World targets");
-        const auto check = [&](const std::string& rule, const ItemAmount& item) {
+        const auto fixed = [&](LootTable& pools, const std::string& rule, const ItemAmount& item) {
             if (!inventory.Find(item.id)) throw Rejected("Drop rule " + rule + " references unknown item " + item.id);
             if (!item.quantity) throw Rejected("Drop rule " + rule + " requires a positive quantity for " + item.id);
+            auto& pool = pools.emplace_back();
+            pool.entries.push_back({item.id, item.quantity, item.quantity, 1});
+            pool.total_weight = 1;
         };
-        check("oak leaves", {"oak_seed",1});
         for (const auto& [name,id] : world.BlockNames()) {
             if (name == "air_block" || name == "water_still") continue;
-            const auto block = world.DescribeBlock(id);
-            ItemAmount primary{name, 1};
-            if (block->break_time) {
-                // Only bridge the fixed primary of existing harvestable resources.
-                // Additional pools and tree eligibility remain descriptions.
-                const auto found = content.products.find(id);
-                const LootEntry* fixed = nullptr;
-                if (found != content.products.end()) {
-                    for (const auto& pool : found->second.base) {
-                        if (pool.original_tree_leaf || pool.entries.size() != 1) continue;
-                        const auto& entry = pool.entries.front();
-                        if (!entry.item || entry.minimum != entry.maximum) continue;
-                        if (fixed) throw Rejected(name + ": ambiguous fixed harvest product");
-                        fixed = &entry;
-                    }
-                }
-                if (!fixed) throw Rejected(name + ": gameplay requires one fixed harvest product");
-                primary = {*fixed->item, fixed->minimum};
+            auto& pools = products_[id];
+            const auto it = content.products.find(id);
+            if (it != content.products.end() && it->second.has_base) pools = it->second.base;
+            else fixed(pools, name, {name, 1});
+            if (it != content.products.end()) {
+                const auto& added = it->second.appended;
+                pools.insert(pools.end(), added.begin(), added.end());
             }
-            check(name, primary);
-            products_[id].push_back(std::move(primary));
         }
         for (const auto& extra : settings.extras) {
             const auto key = std::to_string(extra.block);
             if (!products_.contains(extra.block)) throw Rejected("No material for extra product on block " + key);
-            check("extra on block " + key, extra.item);
-            products_.at(extra.block).push_back(extra.item);
+            fixed(products_.at(extra.block), key, extra.item);
         }
     }
 
@@ -92,6 +95,10 @@ namespace SymoCraft::Simulation::Detail {
         const auto fault = std::exchange(fault_, DropFault::None);
         World::RemovalPlan plan;
         std::vector<Pile> staged;
+        auto random = random_;
+        const auto draw = [&](std::uint64_t low, std::uint64_t high) {
+            return std::uniform_int_distribution<std::uint64_t>(low, high)(random);
+        };
         try {
             plan = world.PlanRemoval(target);
             if (plan.empty()) return ActionFailure::InvalidTarget;
@@ -99,9 +106,10 @@ namespace SymoCraft::Simulation::Detail {
                 Physics::BodyState body;
                 body.position = glm::vec3(cell.target.position) + .5f;
                 body.use_gravity = true;
-                if (const auto it = products_.find(cell.target.block_id); it != products_.end())
-                    for (const auto& item : it->second) staged.push_back({0, item, body});
-                if (cell.seed) staged.push_back({0, {"oak_seed", 1}, body});
+                for (const auto& pool : products_.at(cell.target.block_id)) {
+                    if (auto item = Roll(pool, cell, draw))
+                        staged.push_back({0, std::move(*item), body});
+                }
             }
             if (fault == DropFault::Overflow || staged.size() > std::numeric_limits<std::uint64_t>::max() - published_)
                 return ActionFailure::DropOverflow;
@@ -125,6 +133,8 @@ namespace SymoCraft::Simulation::Detail {
         // Capacity, IDs, strings and body state were prepared before the World write.
         static_assert(std::is_nothrow_move_constructible_v<Pile>);
         for (auto& pile : staged) piles_.push_back(std::move(pile));
+        static_assert(std::is_nothrow_copy_assignable_v<decltype(random_)>);
+        random_ = random;
         published_ += staged.size();
         return ActionFailure::None;
     }

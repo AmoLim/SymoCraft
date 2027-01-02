@@ -2,15 +2,12 @@
 #include "world_internal.h"
 #include <algorithm>
 #include <limits>
-#include <random>
 #include <stdexcept>
 
 namespace SymoCraft::World {
     void VoxelWorld::Impl::Register(BlockCoord root, std::span<const BlockCoord> cells) {
         if (!track_harvest_targets || cells.empty() || !Read(root).block_id)
             throw std::invalid_argument("Invalid tree registration");
-        if (tree_generation == std::numeric_limits<Revision>::max())
-            throw std::overflow_error("Tree generation exhausted");
         auto tree = std::make_shared<Tree>();
         decltype(members) pending;
         for (const auto p : cells) {
@@ -22,25 +19,9 @@ namespace SymoCraft::World {
                 throw std::invalid_argument("Duplicate tree member");
         }
 
-        // Never consume the terrain generator's random stream. Choose a uniform
-        // subset once, before any individual leaves can be removed or replaced.
         auto& leaves = tree->leaves;
         std::sort(leaves.begin(), leaves.end(), [](auto a, auto b) { return Key(a) < Key(b); });
-        std::seed_seq seed{settings.seed, unsigned(root.x), unsigned(root.y), unsigned(root.z),
-                           unsigned(tree_generation), unsigned(tree_generation >> 32)};
-        std::mt19937 random(seed);
-        if (!leaves.empty()) {
-            const auto count = leaves.size();
-            const bool two = count > 1 && (random() & 1u);
-            const auto first = std::uniform_int_distribution<std::size_t>(0, count - 1)(random);
-            tree->seeds.push_back(leaves[first]);
-            if (two) {
-                const auto second = std::uniform_int_distribution<std::size_t>(0, count - 2)(random);
-                tree->seeds.push_back(leaves[second + (second >= first)]);
-            }
-        }
         members.merge(pending);
-        ++tree_generation;
     }
 
     void VoxelWorld::RegisterTree(BlockCoord root, std::span<const BlockCoord> cells) {
@@ -64,15 +45,12 @@ namespace SymoCraft::World {
         const auto found = members.find(Impl::Key(target.position));
         if (found == members.end()) return plan;
         const auto& tree = *found->second;
-        const auto selected = [&](BlockCoord p) {
-            return std::find(tree.seeds.begin(), tree.seeds.end(), p) != tree.seeds.end();
-        };
-        if (target.block_id == 7) plan.front().seed = selected(target.position);
+        plan.front().original_tree_leaf = target.block_id == 7;
         if (target.block_id == 6 && tree.logs == 1) {
             for (const auto p : tree.leaves) {
                 const auto it = members.find(Impl::Key(p));
                 if (it != members.end() && it->second == found->second)
-                    plan.push_back({CaptureTarget(p).value(), selected(p)});
+                    plan.push_back({CaptureTarget(p).value(), true, RemovalCause::AutoClear});
             }
         }
         return plan;

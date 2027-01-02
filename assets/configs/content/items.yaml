@@ -1,11 +1,13 @@
 item_tags:
-  - {id: crops, members: [seed]}
+  - {id: axes, members: []}
+  - {id: pickaxes, members: []}
+  - {id: shovels, members: []}
+  - {id: crops, members: []}
   - {id: food, members: [fruit]}
-  - {id: wood, members: [stick, oak_log, oak_planks, birch_planks, wood]}
-  - {id: blocks, members: [chest, furnace, grass_block, sand, dirt, stone, oak_leaves, cobblestone]}
+  - {id: wood, members: ["#logs", "#planks", stick]}
+  - {id: blocks, members: [chest, furnace, grass_block, sand, dirt, stone, oak_leaves, cobblestone, "#logs", "#planks"]}
   - {id: gear, members: [pack, belt]}
-  - {id: seeds, members: [oak_seed]}
+  - {id: seeds, members: [seed, oak_seed]}
   - {id: logs, members: [oak_log]}
   - {id: planks, members: [oak_planks, birch_planks]}
-  - {id: wooden_materials, members: ["#logs", "#planks", stick]}
-  - {id: fuel, members: ["#wooden_materials"]}
+  - {id: fuel, members: ["#wood"]}

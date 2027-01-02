@@ -139,25 +139,23 @@ namespace SymoCraft::Simulation::Detail {
         const glm::ivec3 support(glm::floor(position - glm::vec3(0, body_half_height + .01f, 0)));
         return query.is_solid(query.context, support);
     }
-    ActionId NpcRuntime::Start(ECS::EntityId entity, World::BlockCoord position) {
+    ActionId NpcRuntime::Start(ECS::EntityId entity, World::BlockCoord position, const ContentDefinitions& content) {
         auto& npc = Require(entity);
         if (npc.config.kind != NpcKind::Human) throw Rejected("StartHarvest: this NPC has no harvest capability");
         if (next_action_ == (std::numeric_limits<ActionId>::max)()) throw Rejected("Action identity exhausted");
         ActionSnapshot action{};
         action.id = next_action_;
         action.target = position;
-        auto token = world_.CaptureHarvestTarget(position);
-        auto definition = token ? world_.DescribeBlock(token->block_id) : std::nullopt;
-        if (!definition || !definition->break_time) {
+        const auto token = world_.CaptureTarget(position);
+        const auto progress = token ? BreakProgress::Begin(content, *token, npc.config.efficiency) : std::nullopt;
+        if (!progress) {
+            npc.mining = {};
             Stop(entity, npc, token ? ActionFailure::Unharvestable : ActionFailure::InvalidTarget);
             action.phase = ActionPhase::Failed;
             action.failure = npc.action.failure;
             npc.action = action;
             return next_action_++;
         }
-        action.duration_seconds = *definition->break_time / npc.config.efficiency;
-        if (!std::isfinite(action.duration_seconds) || action.duration_seconds <= 0)
-            throw Rejected("StartHarvest: effective duration must be finite and positive");
         const auto origin = registry_.GetComponent<Transform>(entity).position;
         std::array<glm::vec3, 4> candidates{{
             {position.x - .5f, position.y + body_half_height, position.z + .5f},
@@ -172,7 +170,7 @@ namespace SymoCraft::Simulation::Detail {
         });
         Stop(entity, npc, ActionFailure::Cancelled);
         npc.action = action;
-        npc.target = *token;
+        npc.mining = *progress;
         if (work == candidates.end()) {
             npc.action.phase = ActionPhase::Failed;
             npc.action.failure = ActionFailure::Blocked;
@@ -189,7 +187,7 @@ namespace SymoCraft::Simulation::Detail {
         body.velocity.x = body.velocity.z = 0;
         npc.action.phase = reason == ActionFailure::Cancelled ? ActionPhase::Cancelled : ActionPhase::Failed;
         npc.action.failure = reason;
-        npc.action.elapsed_seconds = 0;
+        npc.mining.elapsed = 0;
     }
     void NpcRuntime::Cancel(ECS::EntityId entity, ActionId action) {
         auto& npc = Require(entity);
@@ -206,7 +204,7 @@ namespace SymoCraft::Simulation::Detail {
     NpcSnapshot NpcRuntime::Inspect(ECS::EntityId entity) const {
         const auto& npc = Require(entity);
         const auto& transform = std::as_const(registry_).GetComponent<Transform>(entity);
-        return {entity, npc.config.kind, transform.position, transform.yaw, npc.action, Resources(entity)};
+        return {entity, npc.config.kind, transform.position, transform.yaw, npc.Snapshot(), Resources(entity)};
     }
     std::vector<NpcDisplay> NpcRuntime::Displays() const {
         std::vector<NpcDisplay> result;
@@ -215,7 +213,7 @@ namespace SymoCraft::Simulation::Detail {
             const auto& npc = Require(entity);
             const auto& transform = std::as_const(registry_).GetComponent<Transform>(entity);
             result.push_back({entity, npc.config.kind, transform.position, transform.yaw,
-                0, 0, npc.horizontal_distance, npc.action, Resources(entity)});
+                0, 0, npc.horizontal_distance, npc.Snapshot(), Resources(entity)});
         }
         return result;
     }
@@ -230,16 +228,14 @@ namespace SymoCraft::Simulation::Detail {
         for (const auto entity : entities_) {
             auto& npc = Require(entity);
             if (!Active(npc.action.phase)) continue;
-            if (!world_.IsHarvestTargetValid(npc.target)) { Stop(entity, npc, ActionFailure::InvalidTarget); continue; }
+            if (!world_.IsHarvestTargetValid(npc.mining.target)) { Stop(entity, npc, ActionFailure::InvalidTarget); continue; }
             if (npc.action.phase == ActionPhase::Moving) {
                 if (ValidWorkPosition(entity, npc)) npc.action.phase = ActionPhase::Harvesting;
                 continue;
             }
             if (!ValidWorkPosition(entity, npc)) { Stop(entity, npc, ActionFailure::Interrupted); continue; }
-            if (npc.action.phase == ActionPhase::Harvesting) {
-                npc.action.elapsed_seconds = std::min(npc.action.duration_seconds, npc.action.elapsed_seconds + static_cast<double>(seconds));
-                if (npc.action.elapsed_seconds >= npc.action.duration_seconds) npc.action.phase = ActionPhase::Ready;
-            }
+            if (npc.action.phase == ActionPhase::Harvesting && npc.mining.Advance(seconds))
+                npc.action.phase = ActionPhase::Ready;
         }
     }
     void NpcRuntime::BeforePhysics() {
@@ -290,9 +286,9 @@ namespace SymoCraft::Simulation::Detail {
         for (const auto entity : entities_) {
             auto& npc = Require(entity);
             if (npc.action.phase != ActionPhase::Ready) continue;
-            if (!world.IsHarvestTargetValid(npc.target)) { Stop(entity, npc, ActionFailure::InvalidTarget); continue; }
+            if (!world.IsHarvestTargetValid(npc.mining.target)) { Stop(entity, npc, ActionFailure::InvalidTarget); continue; }
             if (!ValidWorkPosition(entity, npc)) { Stop(entity, npc, ActionFailure::Interrupted); continue; }
-            const auto failure = drops.Remove(world, npc.target, entity, npc.action.id);
+            const auto failure = drops.Remove(world, npc.mining.target, entity, npc.action.id);
             if (failure != ActionFailure::None) { Stop(entity, npc, failure); continue; }
             npc.action.phase = ActionPhase::Succeeded;
             npc.action.failure = ActionFailure::None;

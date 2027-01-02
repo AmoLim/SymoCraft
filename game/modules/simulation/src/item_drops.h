@@ -4,6 +4,7 @@
 #include "diagnostics/npc_diagnostics.h"
 #include "physics_adapter.h"
 #include <map>
+#include <random>
 
 namespace SymoCraft::Simulation::Detail {
     class DropRuntime {
@@ -27,7 +28,8 @@ namespace SymoCraft::Simulation::Detail {
             bool checked{};
         };
         bool player_pickup_{};
-        std::map<World::BlockId, std::vector<ItemAmount>> products_;
+        std::mt19937_64 random_;
+        std::map<World::BlockId, LootTable> products_;
         std::vector<Pile> piles_;
         std::vector<Pickup> pickups_;
         std::uint64_t published_{}, previous_{};

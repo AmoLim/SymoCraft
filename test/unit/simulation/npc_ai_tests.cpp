@@ -51,7 +51,7 @@ namespace {
         Require(a.action.target == World::BlockCoord(1, 200, 2), "left target");
         Require(b.action.target == World::BlockCoord(3, 201, 4), "right target");
         a.action.phase = ActionPhase::Succeeded;
-        a.resources.push_back({"wood", 2});
+        a.resources.push_back({"oak_log", 2});
         left->Tick(.02);
         Require(left->Inspect().idling, "success did not enter Idle");
         Require(right->Inspect().npc.action.phase == ActionPhase::Harvesting, "tree states leaked");
@@ -189,9 +189,8 @@ namespace {
     void ProductionActionBinding(const std::filesystem::path& root, bool contest, bool renamed_idle = false) {
         std::ifstream input(root / "configs/blockFormats.yaml", std::ios::binary);
         std::string definitions{std::istreambuf_iterator<char>(input), {}};
-        const auto log = definitions.find("oak_log:");
-        Require(log != std::string::npos, "Missing production block fixture");
-        definitions.insert(log + 8, "\n  break_time: 0.5\n  drops: [{item: wood, count: 2}]");
+        const std::array docs{ContentDocument{"items", Data::LoadYamlFile(root / "configs/content/items.yaml")},
+                              ContentDocument{"blocks", Data::LoadYamlFile(root / "configs/content/blocks.yaml")}};
         auto world = World::VoxelWorld::Create(World::BlockDefinition::FromConfig(definitions), {424242, 2, false}, nullptr, true);
         for (int x = -6; x <= 6; ++x) for (int z = -6; z <= 6; ++z)
             world->TryEdit({World::EditOperation::Set, {x, 199, z}, 5});
@@ -207,7 +206,7 @@ namespace {
         registry.RegisterComponent<Character::PlayerComponent>("Player");
         auto session = SimulationSession::Create(registry, *world, {{-2.5f, 200.9f, .5f}, 0, -20},
             InventoryConfig::FromDocuments(Data::LoadYamlFile(root / "configs/inventory.yaml"),
-                Data::LoadYamlFile(root / "configs/items.yaml")), DropSettings{});
+                Data::LoadYamlFile(root / "configs/items.yaml")), DropSettings{}, docs);
         NpcConfig config;
         config.position = {-.5f, 200.9f, .5f};
         const auto first = session->AddNpc(config);
@@ -246,12 +245,12 @@ namespace {
         Require(a.npc.action.phase == ActionPhase::Succeeded &&
             b.npc.action.phase == (contest ? ActionPhase::Failed : ActionPhase::Succeeded),
             "production scene did not preserve expected terminal outcomes");
-        Require(a.npc.resources.size() == 1 && a.npc.resources[0].resource_id == "wood" &&
-            a.npc.resources[0].quantity == 2,
+        Require(a.npc.resources.size() == 1 && a.npc.resources[0].resource_id == "oak_log" &&
+            a.npc.resources[0].quantity == 1,
             "production tree credited more than once or leaked resources");
         if (contest) Require(b.npc.resources.empty(), "contest loser received resources");
-        else Require(b.npc.resources.size() == 1 && b.npc.resources[0].resource_id == "wood" &&
-            b.npc.resources[0].quantity == 2, "independent NPC resources were not credited exactly once");
+        else Require(b.npc.resources.size() == 1 && b.npc.resources[0].resource_id == "oak_log" &&
+            b.npc.resources[0].quantity == 1, "independent NPC resources were not credited exactly once");
         Require(world->QueryBlock({0, 200, 0}).block.block_id == 1 &&
             world->QueryBlock(second_target).block.block_id == 1,
             "production scene left a successfully harvested target in the world");

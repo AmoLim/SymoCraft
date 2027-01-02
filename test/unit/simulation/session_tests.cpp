@@ -472,7 +472,9 @@ namespace {
         input.place = false; input.remove = true;
         Require(!AdvancePair(a, b, .01, input).edit, "Rejected placement cooldown did not block removal");
         AdvancePair(a, b, .1, input);
-        Require(AdvancePair(a, b, .1, input).edit.has_value(), "Cooldown sequence never produced a removal");
+        const auto no_rule = AdvancePair(a, b, .1, input);
+        Require(!no_rule.edit && !no_rule.break_progress && a.Capture().edit_cooldown <= 0,
+                "A session without gameplay components started breaking");
         Commit(a, b, {World::EditOperation::Set, {0, 200, 0}, 65535});
         Commit(a, b, {World::EditOperation::Remove, {100000, 200, 0}});
         sequence = "preflight-correction-recovery-owned-result";

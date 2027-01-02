@@ -29,7 +29,6 @@ namespace SymoCraft::World {
         bool m_is_blendable;
         bool m_is_lightSource;
         int16 m_light_level;
-        std::optional<double> break_time;
     };
     class BlockDefinition {
     public:

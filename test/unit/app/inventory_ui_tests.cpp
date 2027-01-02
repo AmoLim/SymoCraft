@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "inventory_ui.h"
 #include <symocraft/simulation/component.h>
+#include <array>
 #include <fstream>
 #include <filesystem>
 #include <symocraft/foundation/document_io.h>
 #include <iostream>
+#include <span>
 
 namespace {
     using namespace SymoCraft;
@@ -21,20 +23,26 @@ namespace {
         registry.RegisterComponent<Character::CharacterComponent>("Character");
         registry.RegisterComponent<Character::PlayerComponent>("Player");
     }
-    void Test(World::VoxelWorld& world, InventoryConfig config) {
+    void Test(World::VoxelWorld& world, InventoryConfig config, std::span<const ContentDocument> content) {
         ECS::Registry registry;
         Register(registry);
         config.initial_player = {{"stone",6}};
         config.initial_bindings = {"stone"};
         for (int x=-2;x<=1;++x) world.TryEdit({World::EditOperation::Set,{x,199,0},5});
-        auto session = SimulationSession::Create(registry,world,{{-1.f,200.9f,.5f},0,-35},config,DropSettings{});
+        auto session = SimulationSession::Create(registry,world,{{-1.f,200.9f,.5f},0,-35},config,DropSettings{},content);
         const auto mine = [&] {
             world.TryEdit({World::EditOperation::Set,{0,200,0},5});
             AdvanceInput intent;
             intent.remove = true;
-            const auto frame = session->Advance(.1,intent);
-            Require(frame.edit && frame.requires_commit,"No real player removal");
-            session->CommitFrame(world,frame);
+            for (int i=0; i<40; ++i) {
+                const auto frame = session->Advance(.1,intent);
+                if (frame.requires_commit) session->CommitFrame(world,frame);
+                if (!frame.edit) continue;
+                Require(i>0 && frame.requires_commit && frame.break_progress==1 &&
+                        frame.edit->operation==World::EditOperation::Remove, "Expected a timed player removal");
+                return;
+            }
+            throw std::runtime_error("No real player removal");
         };
         const auto collect = [&] {
             for (int i=0; i<10 && !session->Drops().empty(); ++i) {
@@ -257,7 +265,10 @@ int main(int argc, char** argv) {
         const auto configs = std::filesystem::path(argv[1]).parent_path();
         const auto config = SymoCraft::Simulation::InventoryConfig::FromDocuments(
             SymoCraft::Data::LoadYamlFile(configs / "inventory.yaml"), SymoCraft::Data::LoadYamlFile(configs / "items.yaml"));
-        Test(*world,config);
+        const std::array content{
+            SymoCraft::Simulation::ContentDocument{"items.yaml", SymoCraft::Data::LoadYamlFile(configs / "content/items.yaml")},
+            SymoCraft::Simulation::ContentDocument{"blocks.yaml", SymoCraft::Data::LoadYamlFile(configs / "content/blocks.yaml")}};
+        Test(*world,config,content);
         Gestures(*world,config);
         return 0;
     } catch (const std::exception& error) {
