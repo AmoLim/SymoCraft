@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Historical code through a6620be9 remains MIT (LICENSE-MIT).
 add_library(symocraft_simulation STATIC
     src/Camera.cpp
     src/character_system.cpp
@@ -8,6 +10,12 @@ add_library(symocraft_simulation STATIC
     src/inventory.cpp
     src/content.cpp
     src/npc.cpp
+    # Modified for standalone navigation. These five sources are registered under Apache-2.0 (LICENSE).
+    src/navigation.cpp
+    src/navigation_search.cpp
+    src/navigation_regions.cpp
+    src/navigation_fields.cpp
+    src/navigation_village.cpp
     src/npc_ai.cpp
     src/player.cpp
     src/playercontroller.cpp

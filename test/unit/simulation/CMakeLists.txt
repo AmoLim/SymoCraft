@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT AND Apache-2.0
+# Historical code through a6620be9 remains MIT (LICENSE-MIT).
 symocraft_test_executable(player_math_tests player_math_tests.cpp symocraft_simulation)
 symocraft_test_executable(npc_ai_tests npc_ai_tests.cpp symocraft_simulation symocraft_document_io)
 add_test(NAME simulation.npc_ai COMMAND npc_ai_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets")
@@ -7,6 +9,10 @@ target_include_directories(npc_tests PRIVATE
     "${SYMOCRAFT_REPOSITORY_ROOT}/game/modules/simulation/src/diagnostics")
 add_test(NAME simulation.npc COMMAND npc_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
 set_tests_properties(simulation.npc PROPERTIES TIMEOUT 240)
+# Modified for standalone navigation. This registration is Apache-2.0 (LICENSE).
+symocraft_test_executable(npc_navigation_tests npc_navigation_tests.cpp symocraft_simulation symocraft_physics)
+add_test(NAME simulation.npc_navigation COMMAND npc_navigation_tests "${SYMOCRAFT_REPOSITORY_ROOT}/assets/configs/blockFormats.yaml")
+set_tests_properties(simulation.npc_navigation PROPERTIES TIMEOUT 120)
 add_test(NAME player.math COMMAND player_math_tests)
 set_tests_properties(player.math PROPERTIES TIMEOUT 45)
 symocraft_test_executable(simulation_contract_tests simulation_contract_tests.cpp symocraft_simulation symocraft_world)
