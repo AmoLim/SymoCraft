@@ -2,9 +2,9 @@
 
 ## Purpose
 
-描述物品和方块各自的标签集合。内容作者可独立扩展成员关系，使用方可按身份读取这些关系。
+描述物品和方块各自的标签集合。内容作者可独立扩展成员关系，使用方可按身份读取这些关系。支持按标签查询成员，也支持按成员反查标签。
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Typed tag membership
 

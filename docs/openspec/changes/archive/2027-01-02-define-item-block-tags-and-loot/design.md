@@ -1,17 +1,17 @@
 ## Context
 
-[物品加载与整理](../../../../game/modules/simulation/src/inventory.cpp)读取 `category`，面积相同才用它和 ID 排序。[方块加载](../../../../game/modules/world/src/block.cpp)把耗时、资源和数量合成 `HarvestRule`。[World](../../../../game/modules/world/src/world.cpp)靠这项配置判断能否获取和移除采集目标，[NPC](../../../../game/modules/simulation/src/npc.cpp)只用其中的秒数计算时长。
+[物品加载与整理](../../../../../game/modules/simulation/src/inventory.cpp)读取 `category`，面积相同才用它和 ID 排序。[方块加载](../../../../../game/modules/world/src/block.cpp)把耗时、资源和数量合成 `HarvestRule`。[World](../../../../../game/modules/world/src/world.cpp)靠这项配置判断能否获取和移除采集目标，[NPC](../../../../../game/modules/simulation/src/npc.cpp)只用其中的秒数计算时长。
 
-[DropRuntime](../../../../game/modules/simulation/src/item_drops.cpp)在会话装配时为普通材料建立同名物品映射，为可采资源读取固定主产物，再加入 `DropSettings::extras`。树种走另一条路径，[World 在登记树木时预选原叶](../../../../game/modules/world/src/removal.cpp)。若仅删除旧字段，采集演示的 `harvest_log` 会被误当成物品名，背包里实际只有 `wood`。
+[DropRuntime](../../../../../game/modules/simulation/src/item_drops.cpp)在会话装配时为普通材料建立同名物品映射，为可采资源读取固定主产物，再加入 `DropSettings::extras`。树种走另一条路径，[World 在登记树木时预选原叶](../../../../../game/modules/world/src/removal.cpp)。若仅删除旧字段，采集演示的 `harvest_log` 会被误当成物品名，背包里实际只有 `wood`。
 
 ## Technical Approach
 
 ### 内容来源与所有权
 
-- [应用](../../../../game/app/src/application.cpp)按本次场景选择配置。保留 `blockFormats.yaml` 以及仅在 NPC 场景加入的 `npc_blocks.yaml`。把物品清单拆到 `configs/items.yaml`，让 `inventory.yaml` 只管容量、初始库存与快捷格。物品仍归 simulation 的 [ItemDefinition](../../../../game/modules/simulation/include/symocraft/simulation/inventory.h) 管理。
-- 在 `configs/content/` 下按文件追加标签、命名表和关联规则。应用读取该目录的 YAML 片段，把来源和中立文档交给 simulation。目录随游戏复制和安装，补齐[资产清单](../../../../cmake/RequiredAssets.cmake)及[预检](../../../../game/app/src/renderer_setup.cpp)。运行只看部署目录，新增片段无需改 C++ 或手改既有标签文件。场景专属方块的直接声明跟随其定义，共用片段不得引用仅在另一场景加载的成员。
-- World 继续持有 [Block Definition](../../../../game/modules/world/include/symocraft/world/block_definition.h)，校验原有数值 ID、必需名称 1–11、纹理和[采集耗时](specs/world/spec.md)。内联条目或命名表引用以自有的轻量声明按方块分开存放，避免每次查碰撞属性都复制整张表。World 不读取背包，不依赖 simulation。
-- simulation 已能访问 World 和物品定义，负责跨表校验和[标签注册](specs/tag-registry/spec.md)。复用应用的文档加载与 World 的私有 YAML 解析，公开头不暴露解析器。CPU 调用方可直接提供定义与文档，无需窗口或磁盘扫描。保持[现有依赖方向](../../../../cmake/ModuleBoundaries.cmake)。
+- [应用](../../../../../game/app/src/application.cpp)按本次场景选择配置。保留 `blockFormats.yaml` 以及仅在 NPC 场景加入的 `npc_blocks.yaml`。把物品清单拆到 `configs/items.yaml`，让 `inventory.yaml` 只管容量、初始库存与快捷格。物品仍归 simulation 的 [ItemDefinition](../../../../../game/modules/simulation/include/symocraft/simulation/inventory.h) 管理。
+- 在 `configs/content/` 下按文件追加标签、命名表和关联规则。应用读取该目录的 YAML 片段，把来源和中立文档交给 simulation。目录随游戏复制和安装，补齐[资产清单](../../../../../cmake/RequiredAssets.cmake)及[预检](../../../../../game/app/src/renderer_setup.cpp)。运行只看部署目录，新增片段无需改 C++ 或手改既有标签文件。场景专属方块的直接声明跟随其定义，共用片段不得引用仅在另一场景加载的成员。
+- World 继续持有 [Block Definition](../../../../../game/modules/world/include/symocraft/world/block_definition.h)，校验原有数值 ID、必需名称 1–11、纹理和[采集耗时](specs/world/spec.md)。内联条目或命名表引用以自有的轻量声明按方块分开存放，避免每次查碰撞属性都复制整张表。World 不读取背包，不依赖 simulation。
+- simulation 已能访问 World 和物品定义，负责跨表校验和[标签注册](specs/tag-registry/spec.md)。复用应用的文档加载与 World 的私有 YAML 解析，公开头不暴露解析器。CPU 调用方可直接提供定义与文档，无需窗口或磁盘扫描。保持[现有依赖方向](../../../../../cmake/ModuleBoundaries.cmake)。
 
 ### 配置示例
 
@@ -73,7 +73,7 @@ bindings:
 
 ### 解析顺序和失败处理
 
-在[会话工厂](../../../../game/modules/simulation/src/session.cpp)创建角色前串行完成装配。配置只在装配时读取，运行期间不热更新。先收齐声明，再解析引用，最后发布。
+在[会话工厂](../../../../../game/modules/simulation/src/session.cpp)创建角色前串行完成装配。配置只在装配时读取，运行期间不热更新。先收齐声明，再解析引用，最后发布。
 
 1. 校验当前物品和方块清单。声明列表使用序列保留重复项，按 ID 检查唯一性，避免 YAML 映射覆盖重名记录。只允许标签追加同名成员列表。
 2. 每个标签域分别建立引用图。用访问状态和路径检测环，缓存已展开的集合。对成员去重并按 ID 稳定排序，同时生成反向索引。跨域同名只在当前域查找，未命中不回退到另一域。

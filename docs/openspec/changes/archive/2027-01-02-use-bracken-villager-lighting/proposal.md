@@ -1,6 +1,6 @@
 ## Why
 
-[主线的角色导入](../../specs/character-assets/spec.md)仍使用旧人类模型。[分件角色](../../specs/renderer/spec.md#requirement-static-character-meshes-and-shared-instances)在 D3D12 中使用固定光源，站在树荫下与阳光下的明暗不随地形变化，也没有地面投影。把村庄分支的 Bracken 和角色光照移到 `origin/main`（`a01f0137`），供现有 NPC 场景使用。
+[主线的角色导入](../../../specs/character-assets/spec.md)仍使用旧人类模型。[分件角色](../../../specs/renderer/spec.md#requirement-static-character-meshes-and-shared-instances)在 D3D12 中使用固定光源，站在树荫下与阳光下的明暗不随地形变化，也没有地面投影。把村庄分支的 Bracken 和角色光照移到 `origin/main`（`a01f0137`），供现有 NPC 场景使用。
 
 ## What Changes
 
@@ -11,11 +11,11 @@
 ## Capabilities
 
 - 修改 [character-assets](specs/character-assets/spec.md) 的交付资产和验证样本，保留分件与静态导入契约。
-- 在 [renderer](specs/renderer/spec.md) 增加默认 D3D12 村民受光和投影要求，沿用[姿态规则](../../specs/renderer/spec.md#requirement-state-driven-rigid-character-motion)。
+- 在 [renderer](specs/renderer/spec.md) 增加默认 D3D12 村民受光和投影要求，沿用[姿态规则](../../../specs/renderer/spec.md#requirement-state-driven-rigid-character-motion)。
 
 ## Impact
 
-复用 [feat-pipeline-shaders](../feat-pipeline-shaders/specs/module-boundaries/spec.md) 已合入的管线声明和资产预检，保持其天空、水面与地形参数。与其未合入的夜景改动共用着色器文件，后续集成需复核共享光照函数。保留 [RenderDoc 标记](../../specs/renderer/spec.md#requirement-native-resource-names-and-balanced-marker-regions) 和在途资源寿命。无需引入村庄模拟或标签系统。
+复用 [feat-pipeline-shaders](../../feat-pipeline-shaders/specs/module-boundaries/spec.md) 已合入的管线声明和资产预检，保持其天空、水面与地形参数。与其未合入的夜景改动共用着色器文件，后续集成需复核共享光照函数。保留 [RenderDoc 标记](../../../specs/renderer/spec.md#requirement-native-resource-names-and-balanced-marker-regions) 和在途资源寿命。无需引入村庄模拟或标签系统。
 
 ## Implementation
 
