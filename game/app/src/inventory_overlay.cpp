@@ -11,7 +11,14 @@ namespace SymoCraft::Application::Detail {
         using Color = unsigned;
         constexpr Color paper = 0xf7f1e1, white = 0xfffef7, ink = 0x443d32, muted = 0x716d5d;
         constexpr Color forest = 0x254930, green = 0x378262, gold = 0xffc353, red = 0xb34530;
+        constexpr float tooltipPaddingX = 6, tooltipPaddingY = 4;
         Box Inset(Box box, float n) { return {box.x+n,box.y+n,box.w-2*n,box.h-2*n}; }
+
+        Box StackBounds(const InventoryLayout& layout, const Simulation::ItemStack& stack,
+                        const Simulation::ItemDefinition& item) {
+            return layout.Cells(stack.cell,stack.rotated ? item.height : item.width,
+                                stack.rotated ? item.width : item.height);
+        }
 
         // Original 12-pixel sprites. Rows share a compact palette with the HUD.
         using Art = std::array<std::string_view, 12>;
@@ -196,49 +203,36 @@ namespace SymoCraft::Application::Detail {
         const auto& player = *view.inventory.player;
         const auto at = view.hover;
         Box anchor;
-        std::string_view id;
-        std::string amount;
-        bool rotated = false;
+        const Simulation::ItemDefinition* item = nullptr;
         if (at.region==Region::Grid) {
             const auto* stack = Simulation::StackAt(config,player,at.cell);
             if (!stack) return {};
-            id = stack->item.id;
-            amount = "STACK " + std::to_string(stack->item.quantity);
-            anchor = l.Cells(at.cell);
-            rotated = stack->rotated;
+            item = config.Find(stack->item.id);
+            if (!item) return {};
+            anchor = StackBounds(l,*stack,*item);
         } else if (at.region==Region::Gear) {
-            id = player.equipment.at(at.index);
+            item = config.Find(player.equipment.at(at.index));
             anchor = l.gear.at(at.index);
-            amount = "EQUIPPED 1";
         } else if (at.region==Region::Hotbar && at.index>=0 && at.index<player.unlocked) {
-            id = player.bindings.at(at.index);
-            amount = "TOTAL " + std::to_string(view.inventory.stock.Count(id));
+            item = config.Find(player.bindings.at(at.index));
             anchor = l.hotbar.at(at.index);
         } else return {};
-        const auto* item = config.Find(id);
         if (!item) return {};
-        const auto label = [](std::string value) {
-            for (auto& c : value) c = c=='_' ? ' ' : char(std::toupper(static_cast<unsigned char>(c)));
-            return value;
-        };
         ItemTooltip tip;
-        tip.lines = {label(item->id), amount + "   LIMIT " + std::to_string(item->stack_limit),
-                     "SIZE " + std::to_string(rotated ? item->height : item->width) + " X " +
-                     std::to_string(rotated ? item->width : item->height),
-                     item->rotatable ? "ROTATION YES" : "ROTATION NO",
-                     item->PlacementBlock() ? "PLACES " + label(item->block_placer->block) : "CANNOT PLACE"};
-        float columns = 0;
-        for (const auto& line : tip.lines) columns = std::max(columns,float(line.size()));
+        tip.name = item->id;
+        for (auto& ch : tip.name)
+            ch = ch=='_' ? ' ' : char(std::toupper(static_cast<unsigned char>(ch)));
+
+        const float width = 6*static_cast<float>(tip.name.size())-1+2*tooltipPaddingX;
+        constexpr float height = 7+2*tooltipPaddingY;
         const float gap = 7*l.unit;
-        const float right = anchor.x+anchor.w;
-        const bool left = l.screen_w-right < anchor.x;
-        const float available = (left ? anchor.x : l.screen_w-right)-2*gap;
-        tip.scale = std::min({std::max(1.f,std::round(2*l.unit)),available/(6*columns+14),
-                              (l.screen_h-2*gap)/65});
+        const float space = std::max(anchor.y,l.screen_h-anchor.y-anchor.h)-2*gap;
+        tip.scale = std::min({std::max(1.f,std::round(2*l.unit)),(l.screen_w-2*gap)/width,space/height});
         if (tip.scale<=0) return {};
-        const float w = (6*columns+14)*tip.scale, h = 65*tip.scale;
-        tip.bounds = {left ? anchor.x-gap-w : right+gap,
-                      std::clamp(anchor.y+(anchor.h-h)/2,gap,l.screen_h-h-gap),w,h};
+        const float w = width*tip.scale, h = height*tip.scale;
+        const float x = std::clamp(anchor.x+(anchor.w-w)/2,gap,std::max(gap,l.screen_w-w-gap));
+        const float y = anchor.y>=h+2*gap ? anchor.y-gap-h : anchor.y+anchor.h+gap;
+        tip.bounds = {x,y,w,h};
         return tip;
     }
 
@@ -284,8 +278,7 @@ namespace SymoCraft::Application::Detail {
                 c.Slot(Inset(l.Cells({col,row}),1.5f*u),u,row<config.rows ? 0xded9c9 : 0xd8dfcb);
             for (const auto& stack : player.stacks) {
                 const auto* def = config.Find(stack.item.id);
-                const auto b = Inset(l.Cells(stack.cell,stack.rotated ? def->height : def->width,
-                                                     stack.rotated ? def->width : def->height),1.5f*u);
+                const auto b = Inset(StackBounds(l,stack,*def),1.5f*u);
                 const auto hovered = l.Cells(hover.cell);
                 const bool focus = hover.region==Region::Grid && b.Contains(hovered.x+l.step/2,hovered.y+l.step/2);
                 const bool source = drag && drag->binding<0 && drag->slot==Simulation::EquipmentSlot::None && drag->source==stack.cell;
@@ -348,12 +341,8 @@ namespace SymoCraft::Application::Detail {
             const auto b = tip->bounds;
             const float s = tip->scale;
             c.Cut(b,4*s,ink);
-            c.Cut(Inset(b,s),3*s,white);
-            c.Cut({b.x+s,b.y+s,b.w-2*s,15*s},3*s,forest);
-            for (int i=0; i<5; ++i) {
-                c.Text(tip->lines[i],b.x+7*s,b.y+(i ? 9+11*i : 5)*s,s,
-                       i==0 ? white : (i==4 ? forest : ink));
-            }
+            c.Cut(Inset(b,s),3*s,forest);
+            c.Text(tip->name,b.x+tooltipPaddingX*s,b.y+tooltipPaddingY*s,s,white);
         }
         return std::move(c.mesh);
     }

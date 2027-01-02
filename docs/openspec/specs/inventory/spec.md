@@ -168,7 +168,7 @@ NPC SHALL 只按各物品的持有数和等效格数管理容量。每种物品�
 #### Scenario: 物品 ID 与目标方块名不同
 
 - **WHEN** 测试配置仅由无标签物品 `stone_kit` 声明 `components.block_placer.block` 为 `stone`，普通石头物品保留且没有该组件。玩家绑定并选中 `stone_kit`，合法放置一次，随后拆除
-- **THEN** 悬停提示与实际放置目标均为 `stone`。放置只消耗 1 件 `stone_kit`，石头库存不变。拆除按原规则掉落 `stone`，不根据放置组件返还 `stone_kit`。
+- **THEN** 悬停只显示物品名 `STONE KIT`。实际放置目标仍为 `stone`。放置只消耗 1 件 `stone_kit`，石头库存不变。拆除按原规则掉落 `stone`，不根据放置组件返还 `stone_kit`。
 
 #### Scenario: 无效组件不能退回默认选材
 

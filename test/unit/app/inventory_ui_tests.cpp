@@ -173,28 +173,36 @@ namespace {
         route({up(b)});
         Require(read()==swapped && !ui.View().drag, "Focus recovery committed an old swap");
 
-        const auto oak = l.Cells(at("oak_planks"));
+        const auto oakCell = at("oak_planks");
+        const auto oak = l.Cells(oakCell);
         const auto corner = l.Cells({7,3});
         route({down(oak,true),{0,0,-1,InputKind::Wheel},hover(corner)});
         Require(redraw() && ui.View().candidate.operation==InventoryPreview::Operation::Split &&
                 ui.View().drag->count==3, "Split preview");
         route({up(corner,true)});
-        const auto details = [&](Box box, std::string name, std::string amount, std::string action) {
+        const auto checkName = [&](Box box, std::string_view name) {
             route({hover(box)});
             const auto tip = DescribeItem(l,ui.View(),rules);
-            Require(tip && tip->lines[0]==name && tip->lines[1]==amount && tip->lines[4]==action &&
+            Require(tip && tip->name==name && tip->scale>0 && tip->bounds.h<l.step &&
                     tip->bounds.x>=0 && tip->bounds.y>=0 && tip->bounds.x+tip->bounds.w<=1024 &&
-                    tip->bounds.y+tip->bounds.h<=768 && !tip->bounds.Contains(box.x+4,box.y+4),
-                    "Wrong tooltip identity, amount or placement");
+                    tip->bounds.y+tip->bounds.h<=box.y,
+                    "Wrong item name or tooltip bounds");
+            return tip->bounds;
         };
-        details(corner,"OAK PLANKS","STACK 3   LIMIT 32","PLACES OAK PLANKS");
-        details(oak,"OAK PLANKS","STACK 5   LIMIT 32","PLACES OAK PLANKS");
-        details(c,"OAK PLANKS","TOTAL 8   LIMIT 32","PLACES OAK PLANKS");
-        details(a,"BIRCH PLANKS","TOTAL 2   LIMIT 32","PLACES BIRCH PLANKS");
-        details(l.Cells(at("stone_kit")),"STONE KIT","STACK 1   LIMIT 1","PLACES STONE");
-        details(l.Cells(at("stone")),"STONE","STACK 1   LIMIT 32","CANNOT PLACE");
-        details(l.Cells(at("chest")),"CHEST","STACK 1   LIMIT 1","CANNOT PLACE");
-        details(l.Cells(at("fruit")),"FRUIT","STACK 1   LIMIT 12","CANNOT PLACE");
+        const auto oakCount = [&](Cell cell) {
+            const auto* stack = StackAt(rules,*ui.View().inventory.player,cell);
+            return stack && stack->item.id=="oak_planks" ? stack->item.quantity : 0;
+        };
+        Require(oakCount({7,3})==3 && oakCount(oakCell)==5 &&
+                ui.View().inventory.stock.Count("oak_planks")==8, "Split quantities");
+        const auto width = checkName(corner,"OAK PLANKS").w;
+        Require(checkName(oak,"OAK PLANKS").w==width && checkName(c,"OAK PLANKS").w==width,
+                "Stack and hotbar labels differ");
+        Require(checkName(a,"BIRCH PLANKS").w>width, "Tooltip did not fit the longer name");
+        checkName(l.Cells(at("stone_kit")),"STONE KIT");
+        checkName(l.Cells(at("stone")),"STONE");
+        checkName(l.Cells(at("chest")),"CHEST");
+        Require(checkName(l.Cells(at("fruit")),"FRUIT").w<width, "Short tooltip retained extra space");
         route({hover(b)});
         Require(!DescribeItem(l,ui.View(),rules), "Empty slot retained tooltip");
 
@@ -219,14 +227,18 @@ namespace {
                 ui.View().candidate.item==ItemAmount{"oak_planks",8} &&
                 ui.View().candidate.primary->cell==at("oak_planks"), "Merge preview");
         route({up(oak)});
-        details(oak,"OAK PLANKS","STACK 8   LIMIT 32","PLACES OAK PLANKS");
+        checkName(oak,"OAK PLANKS");
+        Require(oakCount(oakCell)==8 && !oakCount({7,3}), "Merge quantity");
         const auto stick = at("stick");
+        checkName(l.Cells(stick),"STICK");
         route({down(l.Cells({stick.x+1,stick.y})),Press(Key::R),hover(corner)});
         Require(redraw() && ui.View().candidate.primary==InventoryFootprint{{7,2},1,2,true} &&
                 ui.View().preview==InventoryError::None, "Lost grab offset during rotation");
+        Require(!DescribeItem(l,ui.View(),rules), "Tooltip during drag");
         route({up(corner)});
-        const auto tip = DescribeItem(l,ui.View(),rules);
-        Require(tip && tip->lines[2]=="SIZE 1 X 2" && tip->lines[3]=="ROTATION YES", "Rotated dimensions");
+        const auto top = checkName(l.Cells({7,2}),"STICK");
+        const auto bottom = checkName(corner,"STICK");
+        Require(top.x==bottom.x && top.y==bottom.y, "Tooltip moved within a rotated stack");
         route({down(corner),hover(l.Cells({2,3}))});
         Require(redraw() && ui.View().candidate.primary && ui.Redraw(*session,640,480) &&
                 !ui.View().candidate.primary && ui.View().hover.region==Region::Outside, "Resize retained old preview");
@@ -234,8 +246,11 @@ namespace {
         const InventoryLayout expanded(1024,768,*read().player);
         route({hover(expanded.gear[1])});
         const auto gear = DescribeItem(expanded,ui.View(),rules);
-        Require(gear && gear->lines[0]=="BELT" && gear->lines[1]=="EQUIPPED 1   LIMIT 1" &&
-                gear->lines[4]=="CANNOT PLACE", "Equipment tooltip");
+        Require(gear && gear->name=="BELT" && gear->bounds.h<expanded.step, "Equipment tooltip");
+        route({toggle});
+        Require(!DescribeItem(expanded,ui.View(),rules), "Closed inventory retained tooltip");
+        route({toggle,hover(expanded.gear[1])});
+        Require(DescribeItem(expanded,ui.View(),rules).has_value(), "No tooltip after reopening");
         ui.ResetGestures();
         Require(!DescribeItem(expanded,ui.View(),rules), "Focus loss retained tooltip");
         route({down(expanded.hotbar[0])});

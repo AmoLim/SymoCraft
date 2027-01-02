@@ -48,7 +48,7 @@ namespace SymoCraft::Application::Detail {
     struct ItemTooltip {
         Box bounds;
         float scale{};
-        std::array<std::string, 5> lines;
+        std::string name;
     };
     std::optional<ItemTooltip> DescribeItem(const InventoryLayout& layout, const InventoryView& view,
                                             const Simulation::InventoryConfig& config);
