@@ -133,12 +133,14 @@ namespace {
         Require(!cooldown.edit,"Cooldown lost after removal");
         stone.session->CommitFrame(*stone.world,cooldown);
         stone.Step();
+        Require(stone.session->EditInventory(stone.session->VersionOf(stone.session->PlayerEntity()),
+                {EditKind::Select, {}, {}, 0, false, 2}) == InventoryError::None, "Select oak planks");
         const auto stock = stone.session->InspectInventory(stone.session->PlayerEntity());
         const auto placement = stone.session->Advance(.1,input);
         Require(placement.edit && placement.edit->operation==World::EditOperation::Set,"Placement lost priority");
         stone.session->CommitFrame(*stone.world,placement);
-        Require(stone.session->InspectInventory(stock.actor)==stock && stone.session->Drops().size()==1,
-                "Placement consumed stock or produced a pile");
+        Require(placement.edit->id == 8 && stone.session->ItemCount(stock.actor, "oak_planks") == 6 &&
+                stone.session->Drops().size()==1, "Placement debit or pile count wrong");
 
         Fixture tree(definition);
         const World::BlockCoord leaf{0,201,0};
@@ -251,6 +253,113 @@ bindings:
             }
             throw std::runtime_error("Ambiguous or variable harvest product silently accepted");
         }
+    }
+
+    void ExplicitPlacement(const World::BlockDefinition& definition, const std::filesystem::path& root) {
+        auto config = rules;
+        for (auto& item : config.items) if (item.id == "stone") item.block_placer.reset();
+        config.items.push_back({"stone_kit"});
+        config.items.back().block_placer = BlockPlacer{"stone"};
+        config.initial_player = {{"stone_kit",1}, {"stone",2}};
+        config.initial_bindings = {"stone_kit","stone"};
+        const std::array docs{ContentDocument{"items.yaml", Data::LoadYamlFile(root / "content/items.yaml")},
+                              ContentDocument{"blocks.yaml", Data::LoadYamlFile(root / "content/blocks.yaml")}};
+        Fixture f(definition, {}, config, {{-1.6f,200.9f,.5f},0,-30}, docs);
+        auto& session = *f.session;
+        const auto player = session.PlayerEntity();
+        Require(session.Content().item_tags.TagsOf("stone_kit").empty(), "Unexpected kit tags");
+        AdvanceInput use;
+        use.place = true;
+        auto frame = session.Advance(.1, use);
+        Require(frame.edit && frame.edit->id == 5 && frame.requires_commit, "Wrong explicit block target");
+        const auto target = frame.edit->position;
+        session.CommitFrame(*f.world, frame);
+        Require(f.world->QueryBlock(target).block.block_id == 5 && session.ItemCount(player,"stone_kit") == 0 &&
+                session.ItemCount(player,"stone") == 2 && session.Drops().empty(), "Wrong source debited");
+        f.Step();
+        use.place = false;
+        use.remove = true;
+        frame = session.Advance(.1, use);
+        Require(frame.edit && frame.edit->position == target, "Stone not targeted");
+        session.CommitFrame(*f.world, frame);
+        const auto drops = session.Drops();
+        Require(drops.size() == 1 && drops[0].item == ItemAmount{"stone",1}, "Placement changed removal loot");
+        f.WaitForPickup();
+        Require(session.ItemCount(player,"stone") == 3 && !session.ItemCount(player,"stone_kit"), "Kit refunded");
+        Require(session.EditInventory(session.VersionOf(player), {EditKind::Select, {}, {}, 0, false, 1})
+                == InventoryError::None, "Cannot select stone");
+        f.Step();
+        use.place = true;
+        use.remove = false;
+        frame = session.Advance(.1, use);
+        Require(frame.selection && !frame.edit && session.ItemCount(player,"stone") == 3,
+                "Same name, tags or loot implicitly granted placement");
+        if (frame.requires_commit) session.CommitFrame(*f.world, frame);
+    }
+
+    void BuildingAndPickup(const World::BlockDefinition& definition) {
+        Fixture oak(definition,{},rules,{{-1.6f,200.9f,.5f},0,-30});
+        const auto owner = oak.session->PlayerEntity();
+        Require(oak.session->EditInventory(oak.session->VersionOf(owner),
+                {EditKind::SwapBindings, {}, {}, 0, false, 0, EquipmentSlot::None, 2})==InventoryError::None,
+                "Swap to oak");
+        AdvanceInput intent;
+        intent.place = true;
+        auto frame = oak.session->Advance(.1,intent);
+        Require(frame.edit && frame.edit->id==8, "No oak placement");
+        const auto placed = frame.edit->position;
+        oak.session->CommitFrame(*oak.world,frame);
+        Require(oak.session->ItemCount(owner,"oak_planks")==6 && oak.session->Drops().empty(), "Oak debit");
+        oak.Step();
+        intent.place = false;
+        intent.remove = true;
+        frame = oak.session->Advance(.1,intent);
+        Require(frame.edit && frame.edit->position==placed, "Did not hit placed block");
+        oak.session->CommitFrame(*oak.world,frame);
+        Require(oak.session->Drops().size()==1 && oak.session->Drops()[0].item==ItemAmount{"oak_planks",1} &&
+                oak.session->ItemCount(owner,"oak_planks")==6, "Removal credited wrong item or too soon");
+        oak.WaitForPickup();
+        Require(oak.session->Drops().empty() && oak.session->ItemCount(owner,"oak_planks")==7, "Oak round trip");
+
+        auto config = rules;
+        config.initial_player = {{"stone",1}};
+        config.initial_bindings = {"stone"};
+        Fixture f(definition,{},config);
+        const auto player = f.session->PlayerEntity();
+        f.world->TryEdit({World::EditOperation::Set,origin,5});
+        f.Break();
+        constexpr World::BlockCoord tree{4,200,0};
+        f.world->TryEdit({World::EditOperation::Set,tree,6});
+        f.world->TryEdit({World::EditOperation::Set,{2,200,0},5});
+        const auto npc = f.Add(1,{3.5f,200.9f,.5f});
+        f.session->StartHarvest(npc,tree);
+        for (int i=0; i<30; ++i) {
+            const auto action = f.session->InspectNpc(npc).action;
+            if (action.phase!=ActionPhase::Harvesting || action.elapsed_seconds+.10001<action.duration_seconds) {
+                f.Step();
+                continue;
+            }
+            Require(f.session->Drops().size()==1 && f.session->Drops().front().grounded,"Missing old drop");
+            auto& pose = f.registry.GetComponent<Transform>(player);
+            pose.position = {-.5f,200.9f,.5f};
+            pose.pitch = -20;
+            AdvanceInput place;
+            place.place = true;
+            const auto last = f.session->Advance(.1,place);
+            Require(last.edit && last.edit->id==5 && f.session->InspectNpc(npc).action.phase==ActionPhase::Ready,
+                    "Expected simultaneous placement and harvest");
+            f.session->CommitFrame(*f.world,last);
+            const auto stock = f.session->InspectInventory(player);
+            const auto pickups = f.session->LastPickups();
+            Require(stock.player->bindings.front().empty() && stock.stock.Count("stone")==1 &&
+                    f.world->QueryBlock(last.edit->position).block.block_id==5 &&
+                    pickups.size()==1 && pickups[0].actor==player && pickups[0].item==ItemAmount{"stone",1} &&
+                    f.session->InspectNpc(npc).action.phase==ActionPhase::Succeeded &&
+                    f.session->Drops().size()==1 && f.session->Drops().front().item==ItemAmount{"wood",2},
+                    "Player debit, NPC harvest and old pickup are out of order");
+            return;
+        }
+        throw std::runtime_error("No simultaneous harvest");
     }
 
     void CommitFaults(const World::BlockDefinition& definition) {
@@ -728,6 +837,8 @@ int main(int argc,char** argv) {
         const auto definition=World::BlockDefinition::FromConfig(text);
         DropAssembly(definition);
         DescriptionIsolation(text, definition);
+        ExplicitPlacement(definition, configs);
+        BuildingAndPickup(definition);
         CommitFaults(definition);
         Falling(definition);
         Sharing(definition);

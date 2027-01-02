@@ -14,11 +14,36 @@ namespace SymoCraft::Simulation {
             if (!list) throw std::invalid_argument("Expected inventory list: " + std::string(name));
             return *list;
         }
-        void RejectCategory(const Data::Value& item) {
+        void CheckItemFields(const Data::Value& item) {
             if (!item.IsMap()) throw std::invalid_argument("Expected item definition");
-            for (const auto& [key, value] : std::get<Data::Value::Mapping>(item.storage()))
+            for (const auto& [key, value] : std::get<Data::Value::Mapping>(item.storage())) {
                 if (key == "category")
                     throw std::invalid_argument("Item " + item["id"].as<std::string>() + ": category retired, use item_tags");
+                if (key == "places")
+                    throw std::invalid_argument("Item " + item["id"].as<std::string>() + ": places retired, use components.block_placer.block");
+                // Distinguish an omitted mapping from explicit null.
+                if (key == "components" && !value.IsMap())
+                    throw std::invalid_argument("Item " + item["id"].as<std::string>() + ".components: expected mapping");
+            }
+        }
+        std::optional<BlockPlacer> ReadComponents(const Data::Value& components, const std::string& id) {
+            if (!components) return std::nullopt;
+            const auto path = "Item " + id + ".components.";
+            std::optional<BlockPlacer> placer;
+            for (const auto& [name, component] : std::get<Data::Value::Mapping>(components.storage())) {
+                if (name != "block_placer")
+                    throw std::invalid_argument(path + name + ": unknown component");
+                if (!component.IsMap())
+                    throw std::invalid_argument(path + name + ": expected mapping");
+                const auto* block = std::get_if<std::string>(&component["block"].storage());
+                if (!block || block->empty() || block->find_first_of("# \t\r\n\v\f") != std::string::npos)
+                    throw std::invalid_argument(path + name + ".block: expected a concrete block name" +
+                                                (block ? ", got " + *block : ""));
+                if (component.size() != 1 || placer)
+                    throw std::invalid_argument(path + name + ": expected only one block field");
+                placer = BlockPlacer{*block};
+            }
+            return placer;
         }
         int Number(const Data::Value& node, std::string_view name) {
             const auto& value = node[name].storage();
@@ -34,17 +59,18 @@ namespace SymoCraft::Simulation {
         config.hotbar_slots = Number(data, "hotbar_slots");
         config.npc_cells = Number(data, "npc_cells");
         if (data["items"]) {
-            for (const auto& node : Sequence(data, "items")) RejectCategory(node);
+            for (const auto& node : Sequence(data, "items")) CheckItemFields(node);
             throw std::invalid_argument("Move inventory.yaml item definitions to items.yaml");
         }
         for (const auto& node : Sequence(catalogue, "items")) {
-            RejectCategory(node);
+            CheckItemFields(node);
             ItemDefinition item;
             item.id = node["id"].as<std::string>();
             item.width = Number(node, "width");
             item.height = Number(node, "height");
             item.stack_limit = Number(node, "limit");
             item.rotatable = std::get<bool>(node["rotate"].storage());
+            item.block_placer = ReadComponents(node["components"], item.id);
             if (node["slot"]) {
                 auto slot = node["slot"].as<std::string>();
                 if (slot == "back") item.slot = EquipmentSlot::Back;
@@ -114,6 +140,9 @@ namespace SymoCraft::Simulation::Detail {
             Cell cell;
             bool rotated{};
         };
+        InventoryFootprint Footprint(const ItemDefinition& item, Placement at) {
+            return {at.cell, at.rotated ? item.height : item.width, at.rotated ? item.width : item.height, at.rotated};
+        }
         class Grid {
         public:
             Grid(const InventoryConfig& config, const PlayerInventory& player)
@@ -122,8 +151,8 @@ namespace SymoCraft::Simulation::Detail {
                     Mark(*config.Find(stack.item.id), {stack.cell, stack.rotated}, true);
             }
             bool Fits(const ItemDefinition& item, Placement at) const {
-                const int w = at.rotated ? item.height : item.width, h = at.rotated ? item.width : item.height;
-                const auto [x, y] = at.cell;
+                const auto [cell, w, h, rotated] = Footprint(item, at);
+                const auto [x, y] = cell;
                 if (x < 0 || y < 0 || x > width_ - w || y > height_ - h) return false;
                 for (int row = y; row < y + h; ++row)
                     for (int col = x; col < x + w; ++col)
@@ -131,8 +160,8 @@ namespace SymoCraft::Simulation::Detail {
                 return true;
             }
             void Mark(const ItemDefinition& item, Placement at, bool value) {
-                const int w = at.rotated ? item.height : item.width, h = at.rotated ? item.width : item.height;
-                const auto [x, y] = at.cell;
+                const auto [cell, w, h, rotated] = Footprint(item, at);
+                const auto [x, y] = cell;
                 for (int row = y; row < y + h; ++row)
                     std::fill_n(occupied_.begin() + row * width_ + x, w, static_cast<char>(value));
             }
@@ -318,7 +347,8 @@ namespace SymoCraft::Simulation::Detail {
     }
 
     namespace {
-        Error Move(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit) {
+        Error Move(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit,
+                   InventoryPreview* preview) {
             auto& player = *draft.player;
             auto& stacks = player.stacks;
             const auto source = StackAt(config, player, edit.from);
@@ -332,8 +362,13 @@ namespace SymoCraft::Simulation::Detail {
             const auto target = StackAt(config, player, edit.to);
             if (target && target != source && target->item.id == start.item.id && item.stack_limit > 1) {
                 auto& end = stacks[target - stacks.data()];
+                if (preview) {
+                    preview->operation = InventoryPreview::Operation::Merge;
+                    preview->primary = Footprint(item, {end.cell, end.rotated});
+                }
                 if (count > item.stack_limit - end.item.quantity) return Error::StackFull;
                 end.item.quantity += count;
+                if (preview) preview->item = end.item;
                 start.item.quantity -= count;
                 if (!split) {
                     stacks.erase(stacks.begin() + (source - stacks.data()));
@@ -344,6 +379,11 @@ namespace SymoCraft::Simulation::Detail {
             Grid grid(config, player);
             if (!split) grid.Mark(item, {start.cell, start.rotated}, false);
             Placement destination{edit.to, edit.rotated};
+            if (preview) {
+                preview->operation = split ? InventoryPreview::Operation::Split : InventoryPreview::Operation::Move;
+                preview->primary = Footprint(item, destination);
+                preview->item = {item.id, count};
+            }
             if (target && target != source) {
                 if (split) return Error::InvalidTarget;
                 auto& other = stacks[target - stacks.data()];
@@ -351,6 +391,12 @@ namespace SymoCraft::Simulation::Detail {
                 destination.cell = other.cell;
                 grid.Mark(displaced, {other.cell, other.rotated}, false);
                 Placement back{start.cell, other.rotated};
+                if (preview) {
+                    preview->operation = InventoryPreview::Operation::Swap;
+                    preview->primary = Footprint(item, destination);
+                    preview->displaced = Footprint(displaced, back);
+                    preview->other = other.item;
+                }
                 if (!grid.Fits(displaced, back)) return Error::NoSpace;
                 grid.Mark(displaced, back, true);
                 other.cell = start.cell;
@@ -401,7 +447,8 @@ namespace SymoCraft::Simulation::Detail {
             return Error::None;
         }
 
-        Error Gear(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit) {
+        Error Gear(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit,
+                   InventoryPreview* preview) {
             auto& player = *draft.player;
             if (edit.slot != EquipmentSlot::Back && edit.slot != EquipmentSlot::Waist) return Error::InvalidSlot;
             auto& worn = player.equipment[static_cast<size_t>(edit.slot)];
@@ -439,6 +486,11 @@ namespace SymoCraft::Simulation::Detail {
             });
             if (edit.kind == EditKind::Unequip) {
                 const Placement target{edit.to, edit.rotated};
+                if (preview) {
+                    preview->operation = InventoryPreview::Operation::Unequip;
+                    preview->primary = Footprint(*returning, target);
+                    preview->item = {returning->id, 1};
+                }
                 if (clipped) {
                     // Reserve the requested destination and repack the remaining contents.
                     if (StackAt(config, player, edit.to)) return Error::NoSpace;
@@ -463,20 +515,35 @@ namespace SymoCraft::Simulation::Detail {
         }
     }
 
-    InventoryError ApplyEdit(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit) {
+    InventoryError ApplyEdit(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit,
+                             InventoryPreview* preview) {
         if (!draft.player) return Error::PlayerOnly;
         if (draft.stock.revision == max_quantity) return Error::Overflow;
         ++draft.stock.revision;
         auto& player = *draft.player;
         switch (edit.kind) {
-        case EditKind::Move: return Move(config, draft, edit);
+        case EditKind::Move: return Move(config, draft, edit, preview);
         case EditKind::Organize: return Organize(config, draft);
         case EditKind::Equip:
-        case EditKind::Unequip: return Gear(config, draft, edit);
+        case EditKind::Unequip: return Gear(config, draft, edit, preview);
         case EditKind::Select:
             if (edit.index < 0 || edit.index >= player.unlocked) return Error::InvalidSlot;
             player.selected = edit.index;
             return Error::None;
+        case EditKind::Unbind:
+        case EditKind::SwapBindings: {
+            const auto valid = [&](int index) { return index >= 0 && index < player.unlocked; };
+            if (!valid(edit.index)) return Error::InvalidSlot;
+            auto& source = player.bindings[edit.index];
+            if (source.empty()) return Error::InvalidTarget;
+            if (edit.kind == EditKind::Unbind) source.clear();
+            else {
+                if (!valid(edit.other_index)) return Error::InvalidSlot;
+                if (edit.other_index == edit.index) return Error::InvalidTarget;
+                source.swap(player.bindings[edit.other_index]);
+            }
+            return Error::None;
+        }
         case EditKind::Bind: {
             if (edit.index < 0 || edit.index >= player.unlocked) return Error::InvalidSlot;
             const auto* stack = StackAt(config, player, edit.from);

@@ -1,7 +1,7 @@
 item_tags:
   - {id: crops, members: [seed]}
   - {id: food, members: [fruit]}
-  - {id: wood, members: [stick, plank, oak_log, oak_planks, birch_planks, wood]}
+  - {id: wood, members: [stick, oak_log, oak_planks, birch_planks, wood]}
   - {id: blocks, members: [chest, furnace, grass_block, sand, dirt, stone, oak_leaves, cobblestone]}
   - {id: gear, members: [pack, belt]}
   - {id: seeds, members: [oak_seed]}

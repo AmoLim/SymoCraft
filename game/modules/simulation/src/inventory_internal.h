@@ -4,7 +4,8 @@
 #include <symocraft/simulation/inventory.h>
 
 namespace SymoCraft::Simulation::Detail {
-    InventoryError ApplyEdit(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit);
+    InventoryError ApplyEdit(const InventoryConfig& config, InventorySnapshot& draft, const InventoryEdit& edit,
+                             InventoryPreview* preview = nullptr);
     void ValidateInventory(const InventoryConfig& config);
     InventorySnapshot InitialInventory(const InventoryConfig& config, bool player, std::span<const ItemAmount> items);
     std::uint64_t Capacity(const InventoryConfig& config, const InventoryStock& stock,

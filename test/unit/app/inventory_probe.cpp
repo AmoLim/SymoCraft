@@ -69,7 +69,25 @@ namespace {
                         "Inventory input leaked into world");
             std::cout << "inventory stage " << stage << " extent " << width << 'x' << height
                       << " focus=" << (SDL_GetKeyboardFocus()==native) << " selected=" << player.selected
-                      << " open=" << ui.open << " drag=" << ui.drag.has_value() << std::endl;
+                      << " open=" << ui.open << " drag=" << ui.drag.has_value()
+                      << " hit=" << result.selection.has_value() << " edit=" << (result.edit ? result.edit->id : 0)
+                      << " oak=" << inv.stock.Count("oak_planks") << std::endl;
+            if (backend=="opengl") {
+                Require(!ui.open, "Legacy renderer opened a panel");
+                if (stage++==0) {
+                    KeyTap(SDL_SCANCODE_I); KeyTap(SDL_SCANCODE_2); KeyTap(SDL_SCANCODE_3);
+                    KeyTap(SDL_SCANCODE_Q); KeyTap(SDL_SCANCODE_E);
+                    Mouse({},true,true); Mouse({},false,true);
+                } else if (stage==2) {
+                    Require(player.selected==2 && result.requires_commit && result.edit && result.edit->id==8 &&
+                            inv.stock.Count("oak_planks")==6, "Legacy placement or debit failed");
+                } else {
+                    Require(!result.edit && inv.stock.Count("oak_planks")==6, "Legacy duplicate placement");
+                    complete = true;
+                    KeyTap(SDL_SCANCODE_ESCAPE);
+                }
+                return false;
+            }
             switch (stage++) {
             case 0:
                 initial_width = width;
@@ -98,13 +116,14 @@ namespace {
             case 5:
                 Require(player.bindings[4]=="seed" && player.stacks.back().item.quantity==9 &&
                         inv.stock.Count("seed")==20, "Split or aggregate binding");
-                Mouse(item("plank"),true); KeyTap(SDL_SCANCODE_R); Move(l.Cells({6,5}));
+                Mouse(item("stick"),true); KeyTap(SDL_SCANCODE_R); Move(l.Cells({6,5}));
                 return true;
             case 6:
                 Require(ui.drag && ui.drag->rotated && ui.preview==Simulation::InventoryError::NoSpace, "Invalid preview");
                 Move(l.Cells({6,4})); return true;
             case 7:
-                Require(ui.drag && ui.preview==Simulation::InventoryError::None, "Valid preview");
+                Require(ui.drag && ui.preview==Simulation::InventoryError::None &&
+                        ui.candidate.primary==Simulation::InventoryFootprint{{6,4},1,2,true}, "Valid preview");
                 Mouse(l.Cells({6,4}),false); break;
             case 8:
                 Require(!ui.drag && ui.feedback==Simulation::InventoryError::None, "Drop failed");
@@ -144,9 +163,47 @@ namespace {
                 Mouse(item("belt"),true); Mouse(l.gear[1],false); break;
             case 19:
                 Require(player.unlocked==5 && player.bindings[4]=="seed", "Binding lost on belt removal");
-                KeyTap(SDL_SCANCODE_I); break;
+                Move(item("oak_planks")); return true;
             case 20:
-                Require(!ui.open, "I did not close");
+                Require(ui.hover.region==Region::Grid && frame.screenshot && !result.edit, "Stack hover");
+                Move(l.hotbar[2]); return true;
+            case 21:
+                Require(ui.hover.region==Region::Hotbar && ui.hover.index==2 && frame.screenshot, "Hotbar hover");
+                Mouse(l.hotbar[2],true); Move(l.hotbar[0]); return true;
+            case 22:
+                Require(ui.drag && ui.drag->binding==2 && ui.preview==Simulation::InventoryError::None &&
+                        player.bindings[2]=="oak_planks" && frame.screenshot, "Swap preview changed contents");
+                Mouse(l.hotbar[0],false);
+                Mouse(l.hotbar[2],true,true); Mouse(l.hotbar[2],false,true);
+                Mouse(item("oak_planks"),true); Mouse(l.hotbar[3],false);
+                return true;
+            case 23:
+                Require(!result.edit && !ui.drag && player.selected==0 && player.bindings[0]=="oak_planks" &&
+                        player.bindings[2].empty() && player.bindings[3]=="oak_planks" && frame.screenshot,
+                        "Swap, unbind or duplicate binding");
+                Mouse(item("chest"),true);
+                {
+                    const auto furnace = item("furnace");
+                    Move({furnace.x+l.step,furnace.y+l.step,l.step,l.step});
+                }
+                return true;
+            case 24:
+                Require(ui.candidate.primary && ui.candidate.displaced && ui.preview==Simulation::InventoryError::None &&
+                        ui.candidate.primary->width==2 && ui.candidate.displaced->height==2 && frame.screenshot,
+                        "Missing two-sided swap");
+                Mouse({-100,-100,1,1},false);
+                KeyTap(SDL_SCANCODE_I); break;
+            case 25:
+                Require(!ui.open && !result.edit && inv.stock.Count("oak_planks")==7, "I did not close");
+                KeyTap(SDL_SCANCODE_2); KeyTap(SDL_SCANCODE_1); KeyTap(SDL_SCANCODE_Q); KeyTap(SDL_SCANCODE_E);
+                Mouse({},true,true); Mouse({},false,true); return true;
+            case 26:
+                Require(player.selected==0 && result.edit && result.edit->id==8 && result.requires_commit &&
+                        inv.stock.Count("oak_planks")==6 && frame.screenshot, "Oak placement or debit failed");
+                return true;
+            case 27:
+                Require(!result.edit && inv.stock.Count("oak_planks")==6 && frame.screenshot,
+                        "Repaint repeated debit");
                 complete = true;
                 KeyTap(SDL_SCANCODE_ESCAPE); break;
             default: throw std::runtime_error("Escape did not exit");
@@ -157,8 +214,9 @@ namespace {
 }
 int main(int argc, char** argv) {
     try {
-        Require(argc==2, "Specify d3d12 or vulkan");
-        const std::string_view args[]{"--renderer",argv[1],"--smoke-frames","75","--seed","12"};
+        Require(argc==2, "Specify d3d12, vulkan or opengl");
+        const std::string_view args[]{"--renderer",argv[1],"--smoke-frames","75","--seed","12",
+                                      "--scene","regression","--checkpoint","positive-x"};
         SymoCraft::Application::Application app(SymoCraft::ParseStartupOptions(args),std::chrono::steady_clock::now());
         app.Initialize();
         int count{};

@@ -52,11 +52,30 @@ NPC 采集演示使用 `./out/build/msvc51-sdk28000-debug/bin/SymoCraft.exe --np
 
 独立诊断场景使用 `--profile-scenario static|walk|edit --scenario-seconds 60`，无需输出目录或外部工具；时限为1..1200秒，默认60秒。可选Tracy及外部RenderDoc操作见[工具说明](scripts/README.md#profiling-build)。旧 benchmark 产品与内部采集/导出协议已退役；旧参数明确拒绝。当前工具验证与未测限制见[change 验证记录](docs/openspec/changes/archive/2026-12-28-integrate-renderdoc-tracy/verification.md)。
 
-W / A / S / D 移动，左 Shift 奔跑，鼠标转动视角，滚轮调整视野，Space 接地跳跃；鼠标左键破坏、右键放置，Q / E 选择方块，Esc 退出。按住 Caps Lock 启用无重力、无碰撞调试模式，配合左 Ctrl 下降。
+普通游玩用 W / A / S / D 移动，左 Shift 奔跑，鼠标转动视角，Space 接地跳跃。按住 Caps Lock 启用无重力、无碰撞调试模式，配合左 Ctrl 下降。
+
+- 数字键 1–9 选择已解锁的快捷格，滚轮上滚选前一格，下滚选后一格。左键破坏，右键放置选中格的建材。开局按 3 可选中 7 块橡木板。放置成功才消耗一件，用尽后清空同类绑定。空格和非建材不能放置。Q / E 仅用于采集演示。
+- D3D12 和 Vulkan 下按 I 开关背包。悬停查看物品详情，左键拖动物品到快捷格进行绑定，拖动快捷格可交换或移到空格，在同一快捷格右键按下并松开可解绑。
+- 背包内左键拖动整堆或穿脱装备，右键拖动拆分并用滚轮调整数量，拖动时按 R 旋转允许旋转的物品。点击 SORT 整理。Esc 先关背包，背包关闭时退出。
 
 ## 物品、方块与标签
 
 在 [items.yaml](assets/configs/items.yaml) 定义物品尺寸、旋转、堆叠与装备属性。在 [inventory.yaml](assets/configs/inventory.yaml) 设置背包容量、初始库存和快捷格。物品不再接受 `category`。一键整理先合并同种物品，再按面积降序、物品 ID 升序排放，标签不参与排序。
+
+物品通过可选的 `components` 声明用途。目前只支持 `block_placer`。例如，在 `items.yaml` 中这样定义橡木板。
+
+```yaml
+items:
+  - id: oak_planks
+    width: 1
+    height: 1
+    limit: 32
+    rotate: false
+    components:
+      block_placer: {block: oak_planks}
+```
+
+`block` 填具体的实心方块名，可以与物品 ID 不同。每个目标只能由一种物品声明，不接受标签、空气、水或装备的放置声明。未配置组件的物品可以绑定快捷栏，即使与方块同名也不能放置。成功放置只扣选中物品一件。橡木板用尽时，即使还有同属 `planks` 的白桦木板，也不会替代扣料。拆除产物由掉落规则决定。
 
 [blockFormats.yaml](assets/configs/blockFormats.yaml) 定义共用方块。[npc_blocks.yaml](assets/configs/npc_blocks.yaml) 只在 NPC 场景中加载。用正数 `break_time` 指定 NPC 的基础采集秒数，实际耗时再除以采集效率。省略此字段的方块不能作为耗时采集目标。旧 `harvest` 配置已停用。
 

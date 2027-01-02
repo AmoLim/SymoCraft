@@ -2,7 +2,6 @@
 #include <symocraft/ecs/registry.h>
 #include <symocraft/simulation/component.h>
 #include <symocraft/simulation/camera.h>
-#include <symocraft/simulation/playercontroller.h>
 #include <symocraft/simulation/session.h>
 #include <algorithm>
 
@@ -80,15 +79,15 @@ namespace SymoCraft::Simulation{
     }
 
     void ApplyInput(ECS::Registry& registry, ECS::EntityId player, Camera& camera,
-                    const PlayerIntent& input, PlayerInputState& state, float delta)
+                    const PlayerIntent& input)
     {
         if (input.mouse_dx != 0 || input.mouse_dy != 0 || input.scroll_y != 0)
             ApplyPointerInput(registry, player, camera, input.mouse_dx, input.mouse_dy, input.scroll_y);
-        ApplyControlInput(registry, player, input, state, delta);
+        ApplyControlInput(registry, player, input);
     }
 
     void ApplyControlInput(ECS::Registry& registry, ECS::EntityId player,
-                           const PlayerIntent& input, PlayerInputState& state, float delta)
+                           const PlayerIntent& input)
     {
         auto& character = registry.GetComponent<Character::CharacterComponent>(player);
         auto& body = registry.GetComponent<Physics::RigidBody>(player);
@@ -102,18 +101,5 @@ namespace SymoCraft::Simulation{
         character.movement_axis.z = input.right ? 1.0f : input.left ? -1.0f : 0.0f;
         if (input.jump && !character.is_jumping && body.on_ground)
             character.apply_jump_force = true;
-
-        state.block_change_debounce -= delta;
-        constexpr int last_block = static_cast<int>(PlayerController::kBlockInventor.size()) - 1;
-        if (input.next_block && state.block_change_debounce <= 0.0f) {
-            if (++state.selected_block > last_block) state.selected_block = 0;
-            state.block_change_debounce = 0.2f;
-            PlayerController::DisplayCurrentBlockName(state.selected_block);
-        }
-        if (input.previous_block && state.block_change_debounce <= 0.0f) {
-            if (--state.selected_block < 0) state.selected_block = last_block;
-            state.block_change_debounce = 0.2f;
-            PlayerController::DisplayCurrentBlockName(state.selected_block);
-        }
     }
 }

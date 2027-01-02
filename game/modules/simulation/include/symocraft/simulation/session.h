@@ -8,6 +8,7 @@
 #include <symocraft/world/world.h>
 #include <cstdint>
 #include <memory>
+#include <exception>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -71,6 +72,19 @@ namespace SymoCraft::Simulation {
         std::uint64_t frame_owner{}, frame_id{};
     };
     class Rejected : public std::runtime_error { public: using std::runtime_error::runtime_error; };
+    enum class PlacementStage { PrepareInventory, EditWorld };
+    // Either failure precedes publication. The original exception is nested.
+    class PlacementFailed : public std::exception {
+    public:
+        explicit PlacementFailed(PlacementStage stage) noexcept : stage_(stage) {}
+        PlacementStage Stage() const noexcept { return stage_; }
+        const char* what() const noexcept override {
+            return stage_ == PlacementStage::EditWorld ? "Placement failed during world edit" :
+                                                         "Placement failed during inventory preparation";
+        }
+    private:
+        PlacementStage stage_;
+    };
     class AdvanceFailed : public std::runtime_error {
     public:
         AdvanceFailed(AdvanceStage stage, unsigned steps, std::uint64_t commits);
@@ -106,7 +120,8 @@ namespace SymoCraft::Simulation {
         InventorySnapshot InspectInventory(ECS::EntityId actor) const;
         std::uint64_t ItemCount(ECS::EntityId actor, std::string_view id) const;
         std::uint64_t ItemCapacity(ECS::EntityId actor, std::string_view id) const;
-        InventoryError PreviewInventory(InventoryVersion version, const InventoryEdit& edit) const;
+        InventoryError PreviewInventory(InventoryVersion version, const InventoryEdit& edit,
+                                        InventoryPreview* preview = nullptr) const;
         InventoryError EditInventory(InventoryVersion version, const InventoryEdit& edit);
         InventoryError TransferInventory(InventoryVersion version, Transfer direction, std::span<const ItemAmount> batch);
         ECS::EntityId AddNpc(const NpcConfig& config, std::span<const ItemAmount> initial = {});

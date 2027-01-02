@@ -20,7 +20,8 @@ namespace SymoCraft::Application::Detail {
     InventoryLayout::InventoryLayout(int width, int height, const PlayerInventory& player) {
         const float w = 192.f + 64.f * std::max(8, player.columns);
         const float h = 48.f + 64.f * std::max(4, player.rows);
-        const float screen_w = static_cast<float>(width), screen_h = static_cast<float>(height);
+        screen_w = static_cast<float>(width);
+        screen_h = static_cast<float>(height);
         unit = std::min({screen_w / std::max(w + 48, 72.f * player.unlocked + 32),
                          screen_h / (h + 154.f), std::clamp(screen_h/640.f,1.f,1.45f)});
         step = 64*unit;
@@ -51,6 +52,7 @@ namespace SymoCraft::Application::Detail {
     void InventoryUi::ResetGestures() {
         view_.drag.reset();
         view_.hover = {};
+        view_.candidate = {};
         view_.feedback = view_.preview = InventoryError::None;
         sorting_ = false;
         scroll_ = 0;
@@ -65,9 +67,16 @@ namespace SymoCraft::Application::Detail {
             block_left_ = block_right_ = false;
         }
         const bool changed = version != view_.inventory.Version();
-        if (changed) view_.inventory = session.InspectInventory(version.actor);
+        if (changed) {
+            auto snapshot = session.InspectInventory(version.actor);
+            const auto& previous = view_.inventory.player;
+            if (!previous || previous->unlocked != snapshot.player->unlocked || previous->rows != snapshot.player->rows)
+                view_.hover = {};
+            view_.inventory = std::move(snapshot);
+        }
         if (!layout_ || changed || width != width_ || height != height_) {
             if (width != width_ || height != height_) view_.hover = {};
+            view_.candidate = {};
             width_ = width;
             height_ = height;
             layout_.emplace(width, height, *view_.inventory.player);
@@ -91,6 +100,11 @@ namespace SymoCraft::Application::Detail {
             drag.split = right;
             drag.maximum = stack->item.quantity - 1;
             drag.count = right ? stack->item.quantity/2 : stack->item.quantity;
+        } else if (at.region == Region::Hotbar) {
+            drag.id = player.bindings[at.index];
+            if (drag.id.empty()) return;
+            drag.binding = at.index;
+            drag.unbind = right;
         } else if (!right && at.region == Region::Gear) {
             drag.id = player.equipment[at.index];
             if (drag.id.empty()) return;
@@ -106,19 +120,28 @@ namespace SymoCraft::Application::Detail {
     std::optional<InventoryEdit> InventoryUi::Drop() const {
         const auto& drag = *view_.drag;
         const auto& hit = view_.hover;
+        if (drag.binding >= 0) {
+            if (hit.region != Region::Hotbar) return {};
+            if (drag.unbind) {
+                if (hit.index != drag.binding) return {};
+                return InventoryEdit{EditKind::Unbind, {}, {}, 0, false, drag.binding};
+            }
+            if (hit.index == drag.binding) return {};
+            return InventoryEdit{EditKind::SwapBindings, {}, {}, 0, false, drag.binding, EquipmentSlot::None, hit.index};
+        }
         if (hit.region == Region::Grid) {
             const auto kind = drag.slot == EquipmentSlot::None ? EditKind::Move : EditKind::Unequip;
             return InventoryEdit{kind, drag.source, view_.Anchor(), drag.split ? drag.count : 0,
                                  drag.rotated, 0, drag.slot};
         }
         if (drag.slot != EquipmentSlot::None) return {};
-        if (hit.region == Region::Hotbar) return InventoryEdit{EditKind::Bind, drag.source, {}, 0, false, hit.index};
+        if (hit.region == Region::Hotbar && !drag.split) return InventoryEdit{EditKind::Bind, drag.source, {}, 0, false, hit.index};
         if (hit.region == Region::Gear && !drag.split)
             return InventoryEdit{EditKind::Equip, drag.source, {}, 0, false, 0, static_cast<EquipmentSlot>(hit.index)};
         return {};
     }
 
-    InventoryRouting InventoryUi::Route(SimulationSession& session, const InputFrame& input, int width, int height) {
+    InventoryRouting InventoryUi::Route(SimulationSession& session, const InputFrame& input, int width, int height, bool panel_enabled) {
         Refresh(session, width, height);
         InventoryRouting route;
         route.suppress_world = view_.open;
@@ -128,7 +151,7 @@ namespace SymoCraft::Application::Detail {
             dirty_ = true;
         };
         for (const auto& event : input.pointer_events) {
-            if (event.kind == InputKind::KeyPress && (event.key == Key::I || event.key == Key::Escape)) {
+            if (event.kind == InputKind::KeyPress && ((panel_enabled && event.key == Key::I) || event.key == Key::Escape)) {
                 if (!view_.open && event.key == Key::Escape) {
                     route.close_window = true;
                     return route;
@@ -160,7 +183,7 @@ namespace SymoCraft::Application::Detail {
                     const int index = int(event.key) - int(Key::Digit1);
                     if (index < view_.inventory.player->unlocked)
                         commit(view_.inventory.Version(), {EditKind::Select, {}, {}, 0, false, index});
-                } else if (view_.open && view_.drag && event.key == Key::R) {
+                } else if (view_.open && view_.drag && view_.drag->binding < 0 && event.key == Key::R) {
                     auto& drag = *view_.drag;
                     if (session.InventoryRules().Find(drag.id)->rotatable) {
                         drag.rotated = !drag.rotated;
@@ -181,10 +204,12 @@ namespace SymoCraft::Application::Detail {
             if (sorting_ && !event.right) {
                 sorting_ = false;
                 if (hit.region == Region::Sort) commit(view_.inventory.Version(), {EditKind::Organize});
-            } else if (view_.drag && view_.drag->split == event.right) {
+            } else if (view_.drag && view_.drag->RightButton() == event.right) {
                 if (const auto request = Drop()) commit(view_.drag->version, *request);
-                else view_.feedback = InventoryError::InvalidTarget;
+                else if (view_.drag->binding < 0) view_.feedback = InventoryError::InvalidTarget;
                 view_.drag.reset();
+                view_.candidate = {};
+                view_.preview = InventoryError::None;
                 dirty_ = true;
             }
         }
@@ -195,9 +220,10 @@ namespace SymoCraft::Application::Detail {
     std::optional<CharacterMeshData> InventoryUi::Redraw(SimulationSession& session, int width, int height) {
         Refresh(session, width, height);
         if (!dirty_) return {};
+        view_.candidate = {};
         if (view_.drag) {
             const auto edit = Drop();
-            view_.preview = edit ? session.PreviewInventory(view_.drag->version, *edit) : InventoryError::InvalidTarget;
+            view_.preview = edit ? session.PreviewInventory(view_.drag->version, *edit, &view_.candidate) : InventoryError::InvalidTarget;
         }
         dirty_ = false;
         return DrawInventory(*layout_, view_, session.InventoryRules());

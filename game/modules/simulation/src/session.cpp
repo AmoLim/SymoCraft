@@ -17,6 +17,8 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <map>
+#include <type_traits>
 
 namespace SymoCraft::Simulation {
     namespace {
@@ -34,6 +36,33 @@ namespace SymoCraft::Simulation {
         }
         void CheckPointer(const PointerInput& value) {
             CheckPointer(value.mouse_dx); CheckPointer(value.mouse_dy); CheckPointer(value.scroll_y);
+        }
+        void ResolveBlockPlacers(InventoryConfig& inventory, const World::VoxelWorld& world) {
+            std::map<World::BlockId, std::string_view> owners;
+            for (auto& item : inventory.items) {
+                if (!item.block_placer) continue;
+                auto& placer = *item.block_placer;
+                const auto path = "Item " + item.id + ".components.block_placer.block (" + placer.block + "): ";
+                if (item.slot != EquipmentSlot::None)
+                    throw Rejected(path + "equipment cannot place blocks");
+                const auto id = world.FindBlockId(placer.block);
+                if (!id || placer.block.starts_with('#')) throw Rejected(path + "unknown or invalid block");
+                if (placer.block == "air_block" || placer.block == "water_still" || !world.DescribeBlock(*id)->m_is_solid)
+                    throw Rejected(path + "expected solid construction material");
+                const auto [it, inserted] = owners.emplace(*id, item.id);
+                if (!inserted) throw Rejected(path + "also placed by " + std::string(it->second));
+                placer.resolved = id;
+            }
+        }
+        // Only already-borrowed components and the prepared snapshot may cross this boundary.
+        ActionFailure PublishPlacement(World::EditResult result, InventoryStock& stock, PlayerInventory& layout,
+                                       InventorySnapshot&& draft) noexcept {
+            static_assert(std::is_nothrow_move_assignable_v<PlayerInventory>);
+            static_assert(std::is_nothrow_move_assignable_v<InventoryStock>);
+            if (result.status != World::EditStatus::Changed) return ActionFailure::WorldRejected;
+            layout = std::move(*draft.player);
+            stock = std::move(draft.stock);
+            return ActionFailure::None;
         }
         PlayerPose ReadPose(const ECS::Registry& registry, ECS::EntityId player) {
             const auto& transform = registry.GetComponent<Transform>(player);
@@ -67,7 +96,6 @@ namespace SymoCraft::Simulation {
             stock = std::move(draft.stock);
         }
         PlayerMath::FixedStepBudget budget;
-        PlayerInputState controls;
         LensState lens;
         float edit_cooldown = 0;
         SessionState state = SessionState::Ready;
@@ -81,6 +109,45 @@ namespace SymoCraft::Simulation {
         bool advancing{};
         bool pending_frame = false;
         std::optional<World::EditRequest> pending_edit;
+        struct Placement {
+            InventoryVersion version;
+            int slot;
+            ItemAmount debit;
+        };
+        std::optional<Placement> pending_placement;
+
+        const ItemDefinition* SelectedMaterial() const {
+            const auto& layout = registry.GetComponent<PlayerInventory>(player);
+            if (layout.selected < 0 || layout.selected >= layout.unlocked) return nullptr;
+            const auto& id = layout.bindings.at(layout.selected);
+            const auto* item = inventory.Find(id);
+            return item && item->PlacementBlock() && Stock(player).Count(id) ? item : nullptr;
+        }
+
+        ActionFailure Place(World::VoxelWorld& terrain, PlacementStage& stage) {
+            const auto& request = *pending_edit;
+            const auto& source = pending_placement.value();
+            auto& stock = registry.GetComponent<InventoryStock>(player);
+            auto& layout = registry.GetComponent<PlayerInventory>(player);
+            const auto* item = SelectedMaterial();
+            if (!item || item->id != source.debit.id || item->PlacementBlock() != request.id ||
+                source.version != InventoryVersion{player, stock.revision} || layout.selected != source.slot)
+                return ActionFailure::InvalidTarget;
+
+            // Recheck reach, support, destination and overlap without charging a second cooldown.
+            float unused = 0;
+            const auto current = PlayerController::DoRayCast(registry, terrain, player,
+                {true, true, false, request.id}, unused);
+            if (!current.edit || current.edit->position != request.position) return ActionFailure::InvalidTarget;
+
+            InventorySnapshot draft{player, stock, layout};
+            if (Detail::TransferItems(inventory, draft, Transfer::Take, {&source.debit, 1}) != InventoryError::None)
+                return ActionFailure::InvalidTarget;
+
+            stage = PlacementStage::EditWorld;
+            const auto result = terrain.TryEdit(request);
+            return PublishPlacement(result, stock, layout, std::move(draft));
+        }
 
         Impl(ECS::Registry& storage, const World::VoxelWorld& terrain)
             : registry(storage), world(terrain) {}
@@ -121,6 +188,7 @@ namespace SymoCraft::Simulation {
         } else {
             implementation->content = ContentDefinitions::Build(world, inventory, documents);
         }
+        ResolveBlockPlacers(inventory, world);
         if (drops) implementation->drops = Detail::DropRuntime(world, inventory, *drops, implementation->content);
         auto initial_items = Detail::InitialInventory(inventory, true, inventory.initial_player);
         registry.RegisterComponent<InventoryStock>("InventoryStock");
@@ -157,11 +225,13 @@ namespace SymoCraft::Simulation {
         const auto* layout = actor == impl_->player ? &impl_->registry.GetComponent<PlayerInventory>(actor) : nullptr;
         return Detail::Capacity(impl_->inventory, stock, layout, *item);
     }
-    InventoryError SimulationSession::PreviewInventory(InventoryVersion version, const InventoryEdit& edit) const {
+    InventoryError SimulationSession::PreviewInventory(InventoryVersion version, const InventoryEdit& edit,
+                                                        InventoryPreview* preview) const {
+        if (preview) *preview = {};
         impl_->Editable();
         if (version != VersionOf(version.actor)) return InventoryError::Stale;
         auto draft = InspectInventory(version.actor);
-        return Detail::ApplyEdit(impl_->inventory, draft, edit);
+        return Detail::ApplyEdit(impl_->inventory, draft, edit, preview);
     }
     InventoryError SimulationSession::EditInventory(InventoryVersion version, const InventoryEdit& edit) {
         impl_->Editable();
@@ -225,7 +295,14 @@ namespace SymoCraft::Simulation {
         try {
             state.player_failure = ActionFailure::None;
             if (state.pending_edit) {
-                if (state.pending_edit->operation == World::EditOperation::Remove && state.drops.Enabled())
+                if (state.pending_edit->operation == World::EditOperation::Set) {
+                    auto stage = PlacementStage::PrepareInventory;
+                    try {
+                        state.player_failure = state.Place(world, stage);
+                    } catch (...) {
+                        std::throw_with_nested(PlacementFailed(stage));
+                    }
+                } else if (state.drops.Enabled())
                     state.player_failure = state.pending_target
                         ? state.drops.Remove(world, *state.pending_target, state.player, 0)
                         : ActionFailure::InvalidTarget;
@@ -235,6 +312,7 @@ namespace SymoCraft::Simulation {
             if (state.npcs) state.npcs->Commit(world, state.drops);
             state.drops.Collect(*this, state.registry, world, state.identity, state.frame_id, state.advancing);
             state.pending_edit.reset();
+            state.pending_placement.reset();
             state.pending_target.reset();
             state.pending_frame = false;
         } catch (...) {
@@ -271,6 +349,7 @@ namespace SymoCraft::Simulation {
             if (impl_->npcs) impl_->npcs->Pause();
             impl_->pending_frame = false;
             impl_->pending_edit.reset();
+            impl_->pending_placement.reset();
             impl_->pending_target.reset();
             impl_->state = SessionState::Paused;
         } catch (...) { impl_->state = SessionState::Failed; throw; }
@@ -305,7 +384,7 @@ namespace SymoCraft::Simulation {
                 ApplyPointerInput(impl_->registry, impl_->player, impl_->lens, event.mouse_dx, event.mouse_dy, event.scroll_y);
             if (pointer.empty()) ApplyPointerInput(impl_->registry, impl_->player, impl_->lens,
                 aggregate.mouse_dx, aggregate.mouse_dy, aggregate.scroll_y);
-            ApplyControlInput(impl_->registry, impl_->player, input.player, impl_->controls, delta);
+            ApplyControlInput(impl_->registry, impl_->player, input.player);
             stage = AdvanceStage::Character;
             if (impl_->npcs) impl_->npcs->BeforeAdvance(delta);
             TransformSystem::Update(impl_->registry);
@@ -338,8 +417,9 @@ namespace SymoCraft::Simulation {
             legacy_hit.hit = hit.hit;
             legacy_hit.block_center = glm::vec3(hit.cell) + glm::vec3(0.5f);
             legacy_hit.hit_normal = hit.normal;
+            const auto* material = input.place && input.allow_interaction ? impl_->SelectedMaterial() : nullptr;
             const auto interaction = PlayerController::EvaluateHit(impl_->registry, impl_->world, impl_->player,
-                legacy_hit, {input.allow_interaction, input.place, input.remove, impl_->controls.selected_block},
+                legacy_hit, {input.allow_interaction, input.place, input.remove, material ? material->PlacementBlock() : std::nullopt},
                 impl_->edit_cooldown);
             stage = AdvanceStage::Result;
             // Caller owns this small result; later advances cannot mutate it. Revisit an
@@ -349,10 +429,14 @@ namespace SymoCraft::Simulation {
             result.frame_owner = impl_->identity;
             result.frame_id = ++impl_->frame_id;
             if ((impl_->npcs && !impl_->npcs->Empty()) || !impl_->drops.Empty() ||
-                (impl_->drops.Enabled() && interaction.edit)) {
+                (interaction.edit && (impl_->drops.Enabled() || interaction.edit->operation == World::EditOperation::Set))) {
                 result.requires_commit = true;
                 impl_->advancing = delta > 0;
                 impl_->pending_edit = interaction.edit;
+                if (interaction.edit && interaction.edit->operation == World::EditOperation::Set) {
+                    const auto& layout = impl_->registry.GetComponent<PlayerInventory>(impl_->player);
+                    impl_->pending_placement = Impl::Placement{VersionOf(impl_->player), layout.selected, {material->id, 1}};
+                }
                 if (impl_->drops.Enabled() && interaction.edit && interaction.edit->operation == World::EditOperation::Remove)
                     impl_->pending_target = impl_->world.CaptureTarget(interaction.edit->position);
                 impl_->pending_frame = true;
@@ -379,13 +463,24 @@ namespace SymoCraft::Simulation {
         impl_->RequirePlayer();
         return DeriveView(ReadPose(impl_->registry, impl_->player), impl_->CurrentLens(), 1.0);
     }
+    InventorySnapshot Detail::SessionDiagnosticsAdapter::AfterPlacement(World::EditResult result,
+                                                                        InventorySnapshot before,
+                                                                        InventorySnapshot prepared) {
+        if (!prepared.player || !before.player) throw Rejected("Expected player inventories");
+        PublishPlacement(result, before.stock, *before.player, std::move(prepared));
+        return before;
+    }
     Detail::SessionDiagnostics Detail::SessionDiagnosticsAdapter::Capture(const SimulationSession& session) {
         const auto& state = *session.impl_;
         SessionDiagnostics result{state.state, state.budget.Remainder(), state.edit_cooldown,
-            state.controls.block_change_debounce, state.controls.selected_block, state.resume_pending, {}};
+            state.resume_pending, {}};
         if (state.registry.GetStatus().health == ECS::RegistryHealth::Failed) return result;
         try {
             state.RequirePlayer();
+            const auto& layout = state.registry.GetComponent<PlayerInventory>(state.player);
+            result.selected_slot = layout.selected;
+            result.binding = layout.bindings.at(layout.selected);
+            if (const auto* item = state.inventory.Find(result.binding)) result.material = item->PlacementBlock();
             const auto& body = state.registry.GetComponent<Physics::RigidBody>(state.player);
             const auto& character = state.registry.GetComponent<Character::CharacterComponent>(state.player);
             if (PlayerMath::IsFinite(body.velocity) && PlayerMath::IsFinite(body.acceleration))

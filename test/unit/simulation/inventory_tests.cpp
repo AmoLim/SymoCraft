@@ -2,6 +2,7 @@
 #include <symocraft/simulation/session.h>
 #include <symocraft/simulation/component.h>
 #include <symocraft/foundation/document_io.h>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -26,14 +27,15 @@ namespace {
         ECS::Registry registry;
         std::unique_ptr<SimulationSession> session;
         ECS::EntityId player;
-        Fixture(World::VoxelWorld& world, InventoryConfig config, std::span<const ContentDocument> docs = {}) {
+        Fixture(World::VoxelWorld& world, InventoryConfig config, std::span<const ContentDocument> docs = {},
+                PlayerPose pose = {}) {
             registry.RegisterComponent<Transform>("Transform");
             registry.RegisterComponent<PhysicsStepOrder>("PhysicsStepOrder");
             registry.RegisterComponent<Physics::RigidBody>("RigidBody");
             registry.RegisterComponent<Physics::HitBox>("HitBox");
             registry.RegisterComponent<Character::CharacterComponent>("Character");
             registry.RegisterComponent<Character::PlayerComponent>("Player");
-            session = SimulationSession::Create(registry, world, {}, std::move(config), {}, docs);
+            session = SimulationSession::Create(registry, world, pose, std::move(config), {}, docs);
             player = session->PlayerEntity();
         }
         InventorySnapshot Read() const { return session->InspectInventory(player); }
@@ -102,6 +104,106 @@ namespace {
             CHECK(inv == session.InspectInventory(actor));
         }
     }
+    void Materials(World::VoxelWorld& world, const std::filesystem::path& blocks) {
+        const auto root = blocks.parent_path();
+        const auto config = InventoryConfig::FromDocuments(Data::LoadYamlFile(root / "inventory.yaml"),
+                                                           Data::LoadYamlFile(root / "items.yaml"));
+        Fixture f(world, config);
+        const auto& rules = f.session->InventoryRules();
+        const auto initial = f.Read();
+        CHECK(!rules.Find("plank") && initial.stock.Count("oak_planks") == 7);
+        CHECK(initial.player->bindings == std::vector<std::string>{"seed","fruit","oak_planks"});
+        int count = 0;
+        for (const auto& item : rules.items) if (item.block_placer) {
+            ++count;
+            CHECK(item.PlacementBlock() && item.PlacementBlock() == world.FindBlockId(item.id));
+            CHECK(item.block_placer->block == item.id && !config.Find(item.id)->PlacementBlock());
+        }
+        CHECK(count == 9 && !rules.Find("seed")->block_placer && !rules.Find("wood")->block_placer);
+        CHECK(rules.Find("oak_planks")->PlacementBlock() == 8 && rules.Find("birch_planks")->PlacementBlock() == 10);
+        const auto invalid = [&](std::string name, std::string target, std::string_view reason) {
+            auto bad = config;
+            for (auto& item : bad.items) if (item.id == name) item.block_placer = BlockPlacer{target};
+            try { Fixture rejected(world, bad); }
+            catch (const Rejected& error) {
+                const std::string_view message(error.what());
+                CHECK(message.find(name + ".components.block_placer.block") != message.npos);
+                CHECK(message.find(target) != message.npos && message.find(reason) != message.npos);
+                return;
+            }
+            throw std::runtime_error("Invalid placement accepted for " + name);
+        };
+        for (auto bad : {"", "absent", "#planks"}) invalid("seed", bad, "invalid");
+        for (auto bad : {"air_block", "water_still", "mist"}) invalid("seed", bad, "solid");
+        invalid("pack", "stone", "equipment");
+        invalid("wood", "oak_planks", "also placed by oak_planks");
+        CHECK(f.Read() == initial && rules.Find("oak_planks")->PlacementBlock() == 8);
+    }
+    void PlankIdentity(World::VoxelWorld& world, const std::filesystem::path& root) {
+        auto config = InventoryConfig::FromDocuments(Data::LoadYamlFile(root / "inventory.yaml"),
+                                                       Data::LoadYamlFile(root / "items.yaml"));
+        config.initial_player = {{"oak_planks", 2}, {"birch_planks", 3}};
+        config.initial_bindings = {"oak_planks", "birch_planks", ""};
+        std::vector<ContentDocument> docs{{"items.yaml", Data::LoadYamlFile(root / "content/items.yaml")}};
+        Fixture f(world, config, docs, {{.5f, 200.9f, .5f}, 0, 0});
+        docs.insert(docs.begin(), {"extra.yaml", Data::LoadYaml(
+            "item_tags: [{id: planks, members: [birch_planks, oak_planks]}, {id: fuel, members: [birch_planks]}]")});
+        Fixture reordered(world, config, docs);
+        for (auto* fixture : {&f, &reordered}) {
+            fixture->Edit({EditKind::Move, {0,0}, {2,0}, 1});
+            CHECK(fixture->Read().player->stacks.size() == 3);
+            fixture->Edit({EditKind::Organize});
+            const auto sorted = fixture->Read();
+            CHECK(sorted.player->bindings == config.initial_bindings && sorted.player->stacks.size() == 2);
+            CHECK(sorted.player->stacks[0].item == ItemAmount{"birch_planks", 3});
+            CHECK(sorted.player->stacks[1].item == ItemAmount{"oak_planks", 2});
+        }
+        CHECK(f.Read().player == reordered.Read().player);
+
+        const World::BlockCoord support{2,201,0}, target{1,201,0};
+        world.TryEdit({World::EditOperation::Set, support, 5});
+        AdvanceInput use;
+        use.player.sensor = use.place = true;
+        for (int remaining : {1, 0}) {
+            const auto result = f.session->Advance(.1, use);
+            CHECK(result.requires_commit && result.edit && result.edit->position == target && result.edit->id == 8);
+            f.session->CommitFrame(world, result);
+            const auto after = f.Read();
+            CHECK(after.stock.Count("oak_planks") == remaining && after.stock.Count("birch_planks") == 3);
+            CHECK(after.player->selected == 0 && after.player->bindings[0] == (remaining ? "oak_planks" : ""));
+            CHECK(after.player->bindings[1] == "birch_planks" && world.QueryBlock(target).block.block_id == 8);
+            world.TryEdit({World::EditOperation::Remove, target});
+            CHECK(!f.session->Advance(.1, use).edit);
+        }
+        const auto empty = f.Read();
+        CHECK(!f.session->Advance(.1, use).edit && f.Read() == empty);
+        world.TryEdit({World::EditOperation::Remove, support});
+    }
+
+    void Bindings(World::VoxelWorld& world) {
+        auto c = Config();
+        c.initial_player = {{"seed", 3}, {"fruit", 1}};
+        c.initial_bindings = {"seed", "fruit", "seed"};
+        Fixture f(world, c), other(world, c);
+        const auto before = f.Read();
+        InventoryEdit swap{EditKind::SwapBindings};
+        swap.other_index = 1;
+        f.Edit(swap);
+        CHECK(f.Read().player->bindings == std::vector<std::string>{"fruit","seed","seed"});
+        CHECK(f.session->EditInventory(before.Version(), swap) == Error::Stale);
+        Rejects([&] { other.session->EditInventory(f.Read().Version(), swap); });
+        const InventoryEdit clear{EditKind::Unbind, {}, {}, 0, false, 1};
+        f.Edit(clear);
+        f.Edit(clear, Error::InvalidTarget);
+        f.Edit(swap);
+        f.Edit(swap, Error::InvalidTarget);
+        swap.index = 1;
+        f.Edit(swap, Error::InvalidTarget);
+        auto expected = before;
+        expected.player->bindings = {"", "fruit", "seed"};
+        expected.stock.revision += 3;
+        CHECK(f.Read() == expected);
+    }
     void Equipment(World::VoxelWorld& world) {
         auto c = Config();
         c.columns = 4; c.rows = 2;
@@ -129,6 +231,8 @@ namespace {
         f.Edit(remove({2,0}, waist));
         CHECK(f.Read().player->selected == 2 && f.Read().player->unlocked == 3);
         f.Edit({EditKind::Select, {}, {}, 0, false, 4}, Error::InvalidSlot);
+        f.Edit({EditKind::Unbind, {}, {}, 0, false, 3}, Error::InvalidSlot);
+        f.Edit({EditKind::SwapBindings, {}, {}, 0, false, 3, EquipmentSlot::None, 0}, Error::InvalidSlot);
         CHECK(f.Put({{"seed", 4}}, Transfer::Take) == Error::None);
         CHECK(f.Put({{"seed", 2}}) == Error::None);
         f.Edit(equip({2,0}, waist));
@@ -303,8 +407,12 @@ int main(int argc, char** argv) {
         CHECK(argc == 2);
         std::ifstream file(argv[1], std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(file)), {});
-        const auto definition = SymoCraft::World::BlockDefinition::FromConfig(text);
+        const auto definition = SymoCraft::World::BlockDefinition::FromConfig(text +
+            "\nmist: {id: 12, side: 2, top: 2, bottom: 2, isSolid: false, isTransparent: true}\n");
         auto world = SymoCraft::World::VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
+        Materials(*world, argv[1]);
+        PlankIdentity(*world, std::filesystem::path(argv[1]).parent_path());
+        Bindings(*world);
         Batches(*world);
         Isolation(*world);
         TagIndependence(*world);

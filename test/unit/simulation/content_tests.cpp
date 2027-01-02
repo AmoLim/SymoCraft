@@ -39,6 +39,30 @@ namespace {
         return World::VoxelWorld::Create(World::BlockDefinition::FromConfig(text), {424242, 2, false}, nullptr, true);
     }
 
+    void Components(const Data::Value& player) {
+        const auto parse = [&](std::string fields) {
+            const auto items = Data::LoadYaml("items: [{id: kit, width: 1, height: 1, limit: 16, rotate: false, " +
+                                             fields + "}]");
+            return InventoryConfig::FromDocuments(player, items);
+        };
+        CHECK(!parse("components: {}").items.front().block_placer);
+        const auto config = parse("components: {block_placer: {block: stone}}");
+        const auto& item = config.items.front();
+        CHECK(item.block_placer && item.block_placer->block == "stone" && !item.PlacementBlock());
+        Rejects([&]{ parse("places: stone"); }, {"kit", "places"});
+        Rejects([&]{ parse("places: null, components: {}"); }, {"kit", "places"});
+        Rejects([&]{ parse("components: {unknown: {}}"); }, {"kit", "components.unknown"});
+        for (auto value : {"null", "[]", "true"}) {
+            Rejects([&]{ parse(std::string("components: ") + value); }, {"kit", "components"});
+            Rejects([&]{ parse(std::string("components: {block_placer: ") + value + "}"); },
+                    {"kit", "components.block_placer"});
+        }
+        for (auto component : {"{}", "{block: null}", "{block: ''}", "{block: ' '}", "{block: 5}",
+                               "{block: [stone]}", "{block: '#planks'}", "{block: stone, extra: true}"})
+            Rejects([&]{ parse(std::string("components: {block_placer: ") + component + "}"); },
+                    {"kit", "components.block_placer", "block"});
+    }
+
     void Tags(const World::VoxelWorld& world, const InventoryConfig& config) {
         auto build = [&](const Docs& docs) { return ContentDefinitions::Build(world, config, docs); };
         const auto root = Doc(R"(
@@ -178,6 +202,7 @@ int main(int argc, char** argv) {
         CHECK(argc == 2);
         const std::filesystem::path root = argv[1];
         const auto player = Data::LoadYamlFile(root / "inventory.yaml");
+        Components(player);
         auto items = Data::LoadYamlFile(root / "items.yaml");
         const auto config = InventoryConfig::FromDocuments(player, items);
         items["items"][0]["category"] = "old";
@@ -194,7 +219,14 @@ int main(int argc, char** argv) {
         Rejects([&]{ WorldWith(text, "drops: [{item: wood, weight: 1, weight: 2}]"); }, {"duplicate", "weight"});
         const Docs docs{Doc(Read(root / "content/items.yaml")), Doc(Read(root / "content/blocks.yaml"))};
         const auto ordinary = ContentDefinitions::Build(*world, config, docs);
-        CHECK(ordinary.item_tags.Contains("gear", "belt") && ordinary.item_tags.Contains("wood", "plank"));
+        CHECK(ordinary.item_tags.Contains("gear", "belt") && !config.Find("plank"));
+        CHECK(ordinary.item_tags.TagsOf("plank").empty());
+        for (auto id : {"oak_planks", "birch_planks"}) {
+            for (auto tag : {"wood", "planks", "wooden_materials", "fuel"})
+                CHECK(ordinary.item_tags.Contains(tag, id));
+            CHECK(ordinary.block_tags.Contains("planks", id));
+        }
+        CHECK(ordinary.item_tags.Contains("blocks", "chest") && !config.Find("chest")->block_placer);
         CHECK(ordinary.item_tags.Contains("fuel", "oak_log") && ordinary.block_tags.Contains("logs", "oak_log"));
         CHECK(ordinary.products.at(5).base.front().entries.front().item == "stone" && !ordinary.products.contains(12));
         const auto scene = WorldWith(text + "\n" + Read(root / "npc_blocks.yaml"));
