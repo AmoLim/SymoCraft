@@ -21,7 +21,7 @@ namespace SymoCraft::Application::Detail {
         Box panel, grid, sort;
         std::array<Box, 2> gear;
         std::vector<Box> hotbar;
-        float unit{}, step{};
+        float unit{}, step{}, screen_w{}, screen_h{};
         InventoryLayout(int width, int height, const Simulation::PlayerInventory& player);
         Box Cells(Simulation::Cell anchor, int w = 1, int h = 1) const;
         Hit Locate(double x, double y) const;
@@ -31,7 +31,9 @@ namespace SymoCraft::Application::Detail {
         Simulation::Cell source{}, offset{};
         Simulation::EquipmentSlot slot = Simulation::EquipmentSlot::None;
         std::string id;
-        bool split{}, rotated{};
+        int binding = -1;
+        bool split{}, rotated{}, unbind{};
+        bool RightButton() const { return split || unbind; }
         std::uint64_t count{}, maximum{};
     };
     struct InventoryView {
@@ -40,8 +42,16 @@ namespace SymoCraft::Application::Detail {
         Hit hover;
         bool open{};
         Simulation::InventoryError feedback{}, preview{};
+        Simulation::InventoryPreview candidate;
         Simulation::Cell Anchor() const;
     };
+    struct ItemTooltip {
+        Box bounds;
+        float scale{};
+        std::array<std::string, 5> lines;
+    };
+    std::optional<ItemTooltip> DescribeItem(const InventoryLayout& layout, const InventoryView& view,
+                                            const Simulation::InventoryConfig& config);
     Simulation::InventoryConfig ReadInventoryConfig();
     CharacterMeshData DrawInventory(const InventoryLayout& layout, const InventoryView& view,
                                     const Simulation::InventoryConfig& rules);
@@ -50,13 +60,13 @@ namespace SymoCraft::Application::Detail {
     };
     class InventoryUi {
     public:
-        InventoryRouting Route(Simulation::SimulationSession& session, const InputFrame& input, int width, int height);
+        InventoryRouting Route(Simulation::SimulationSession& session, const InputFrame& input, int width, int height, bool panel_enabled = true);
         void ResetGestures();
         const InventoryView& View() const { return view_; }
+        void Refresh(Simulation::SimulationSession& session, int width, int height);
         // Nothing is uploaded until the visible state or drawable size changes.
         std::optional<CharacterMeshData> Redraw(Simulation::SimulationSession& session, int width, int height);
     private:
-        void Refresh(Simulation::SimulationSession& session, int width, int height);
         std::optional<Simulation::InventoryEdit> Drop() const;
         void Press(const Simulation::InventoryConfig& config, bool right);
         InventoryView view_;

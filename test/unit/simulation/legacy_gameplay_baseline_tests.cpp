@@ -46,12 +46,11 @@ namespace {
         body.on_ground = true;
         body.velocity.y = -3.0f;
         body.acceleration.y = -8.0f;
-        Simulation::PlayerInputState state;
         Simulation::PlayerIntent input;
         input.jump = true;
         const auto start = scene.fixture.Capture(scene.player);
 
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.0f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, input);
         Require(character.apply_jump_force, "jump.input.pending");
         Require(body.on_ground && !character.is_jumping, "jump.input.discrete_before_character_rule");
         Near(body.velocity.y, -3.0f, "jump.input.velocity_before_character_rule");
@@ -94,14 +93,13 @@ namespace {
         auto& character = registry.GetComponent<Character::CharacterComponent>(scene.player);
         body.on_ground = true;
         const auto start = scene.fixture.Capture(scene.player);
-        Simulation::PlayerInputState state;
         Simulation::PlayerIntent input;
-        input.forward = input.jump = input.next_block = true;
+        input.forward = input.jump = true;
         input.mouse_dy = 20.0;
         input.scroll_y = 10.0;
 
         // This is the existing app's once-per-frame order, not a new session implementation.
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.1f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, input);
         TransformSystem::Update(registry);
         Character::Player::Update(registry);
         Physics::Update(registry, *scene.fixture.world, 0.1f, scene.fixture.budget);
@@ -117,8 +115,6 @@ namespace {
         Near(result.transform.pitch, 1.0f, "many_steps.pointer_pitch_once");
         Near(result.transform.yaw, 0.0f, "many_steps.pointer_yaw");
         Near(scene.camera.GetFov(), 35.0f, "many_steps.pointer_scroll_once");
-        Require(state.selected_block == 1, "many_steps.selected_block_once");
-        Near(state.block_change_debounce, 0.2f, "many_steps.material_cooldown_once", 1e-6);
         Character::Player::SyncCamera(registry, scene.camera.entity_id);
         Near(scene.camera.GetCameraPos(), result.transform.position + glm::vec3(0.0f, 0.65f, 0.0f),
              "many_steps.camera_after_physics");
@@ -142,43 +138,24 @@ namespace {
         Near(second.transform.yaw, 1.0f, "pointer.second.yaw");
         Near(scene.camera.GetFov(), 35.0f, "pointer.second.fov_after_prior_clip");
 
-        Simulation::PlayerInputState state;
-        Simulation::ApplyInput(registry, scene.player, scene.camera, {}, state, 0.0f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Character::Player::Update(registry);
         Physics::Update(registry, *scene.fixture.world, 0.0f, scene.fixture.budget);
         Near(registry.GetComponent<Transform>(scene.player).pitch, 79.0f, "pointer.not_replayed_by_rules");
         Near(scene.camera.GetFov(), 35.0f, "pointer.scroll_not_replayed_by_rules");
     }
 
-    void HeldInputAndMaterialCooldown(const char* configuration)
+    void HeldMovementInput(const char* configuration)
     {
         PlayerScene scene(configuration);
         auto& registry = scene.fixture.registry;
         auto& character = registry.GetComponent<Character::CharacterComponent>(scene.player);
-        Simulation::PlayerInputState state;
-        state.selected_block = 7;
         Simulation::PlayerIntent input;
         input.forward = input.backward = input.right = input.left = true;
-        input.next_block = input.previous_block = true;
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.0f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, input);
         Require(character.movement_axis == glm::vec3(1.0f, 0.0f, 1.0f), "held_input.opposed_key_priority");
-        Require(state.selected_block == 0, "material.next_priority_and_wrap");
-        Near(state.block_change_debounce, 0.2f, "material.initial_cooldown", 1e-6);
-
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.09f);
-        Require(state.selected_block == 0, "material.early_repeat_rejected");
-        Near(state.block_change_debounce, 0.11f, "material.elapsed_cooldown", 1e-6);
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.11f);
-        Require(state.selected_block == 1, "material.due_repeat_accepted");
-        Near(state.block_change_debounce, 0.2f, "material.due_repeat_cooldown", 1e-6);
-
-        input = {};
-        input.previous_block = true;
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.2f);
-        Require(state.selected_block == 0, "material.previous_selection");
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Require(character.movement_axis == glm::vec3(0.0f), "held_input.release_clears_movement");
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.2f);
-        Require(state.selected_block == 7, "material.previous_wrap");
     }
 
     void SensorCharacterRules(const char* configuration)
@@ -190,10 +167,9 @@ namespace {
         body.on_ground = true;
         body.acceleration.y = -25.0f;
         character.is_jumping = true;
-        Simulation::PlayerInputState state;
         Simulation::PlayerIntent input;
         input.run = input.sensor = input.descend = input.forward = input.right = input.jump = true;
-        Simulation::ApplyInput(registry, scene.player, scene.camera, input, state, 0.0f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, input);
         Require(body.is_sensor && !body.use_gravity && character.is_running, "sensor.input_modes");
         Require(character.movement_axis == glm::vec3(1.0f, -1.0f, 1.0f), "sensor.input_axes");
         Character::Player::Update(registry);
@@ -203,7 +179,7 @@ namespace {
         Require(!body.on_ground && !character.is_jumping && !character.apply_jump_force,
                 "sensor.jump_and_ground_cleared");
 
-        Simulation::ApplyInput(registry, scene.player, scene.camera, {}, state, 0.0f);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Character::Player::Update(registry);
         Require(!body.is_sensor && body.use_gravity && !character.is_running, "sensor.release_modes");
         Near(body.velocity, {0.0f, -speed, 0.0f}, "sensor.release_preserves_vertical_velocity");
@@ -217,8 +193,7 @@ namespace {
         scene.fixture.SetBlock({2, 201, 0});
         scene.fixture.RemoveBlock({1, 201, 0});
         const auto start = scene.fixture.Capture(scene.player);
-        Simulation::PlayerInputState state;
-        Simulation::ApplyInput(registry, scene.player, scene.camera, {}, state, Step);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Character::Player::Update(registry);
         Physics::Update(registry, *scene.fixture.world, Step, scene.fixture.budget);
         Near(scene.fixture.Capture(scene.player).transform.position, start.transform.position,
@@ -227,7 +202,7 @@ namespace {
              "ordinary_edit.physics_before_interaction.velocity.y");
 
         float cooldown = 0.0f;
-        PlayerController::InteractionInput input{true, true, false, 0};
+        PlayerController::InteractionInput input{true, true, false, 2};
         const auto requested = PlayerController::DoRayCast(registry, *scene.fixture.world, scene.player, input, cooldown);
         Require(requested.selection.has_value(), "placement.selection_present");
         Near(*requested.selection, {2.5f, 201.5f, 0.5f}, "placement.selection");
@@ -274,7 +249,7 @@ namespace {
         scene.fixture.SetBlock({1, 201, 0});
         scene.fixture.RemoveBlock({0, 201, 0});
         float cooldown = 0.0f;
-        PlayerController::InteractionInput input{true, true, true, 0};
+        PlayerController::InteractionInput input{true, true, true, 2};
         auto result = PlayerController::DoRayCast(scene.fixture.registry, *scene.fixture.world,
                                                   scene.player, input, cooldown);
         Require(result.selection.has_value() && !result.edit, "rejected_placement.overlap_no_remove_fallback");
@@ -286,9 +261,9 @@ namespace {
                 "rejected_placement.destination_unchanged");
 
         input.remove = false;
-        for (const int invalid_selection : {-1, 8}) {
+        for (const auto invalid_selection : std::array<World::BlockId, 4>{0, 1, 9, 65535}) {
             cooldown = 0.0f;
-            input.selected_block = invalid_selection;
+            input.material = invalid_selection;
             result = PlayerController::DoRayCast(scene.fixture.registry, *scene.fixture.world,
                                                  scene.player, input, cooldown);
             Require(result.selection.has_value() && !result.edit, "rejected_placement.invalid_inventory_request");
@@ -326,9 +301,8 @@ namespace {
         scene.fixture.SetBlock({0, 199, 0});
         auto& body = registry.GetComponent<Physics::RigidBody>(scene.player);
         body.on_ground = true;
-        Simulation::PlayerInputState state;
         const auto start = scene.fixture.Capture(scene.player);
-        Simulation::ApplyInput(registry, scene.player, scene.camera, {}, state, Step);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Character::Player::Update(registry);
         Physics::Update(registry, *scene.fixture.world, Step, scene.fixture.budget);
         Require(body.on_ground, "ordinary_removal.physics_observes_support_before_commit");
@@ -351,7 +325,7 @@ namespace {
         Require(body.on_ground, "ordinary_removal.commit_does_not_run_physics");
         Near(cooldown, 0.2f, "ordinary_removal.cooldown", 1e-6);
 
-        Simulation::ApplyInput(registry, scene.player, scene.camera, {}, state, Step);
+        Simulation::ApplyInput(registry, scene.player, scene.camera, {});
         Character::Player::Update(registry);
         Physics::Update(registry, *scene.fixture.world, Step, scene.fixture.budget);
         Require(!body.on_ground, "ordinary_removal.following_step_support_lost");
@@ -375,7 +349,7 @@ int main(int argc, char** argv)
             Case{"zero_step_accepted_jump", ZeroStepAcceptedJump},
             Case{"one_input_character_rule_many_steps", OneInputAndCharacterRuleForManySteps},
             Case{"ordered_pointer_per_event_clipping", OrderedPointerClipping},
-            Case{"held_input_material_cooldown", HeldInputAndMaterialCooldown},
+            Case{"held_movement_input", HeldMovementInput},
             Case{"sensor_character_rules", SensorCharacterRules},
             Case{"deferred_placement_commit_and_cooldown", DeferredPlacementAndCooldown},
             Case{"rejected_placement_consumes_cooldown", RejectedPlacementConsumesCooldown},

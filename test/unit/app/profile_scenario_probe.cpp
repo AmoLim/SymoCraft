@@ -47,7 +47,11 @@ int main(int argc, char** argv) {
             if (mode == "focus-escape") focus(false);
         } else if (mode == "input") {
             focus(true); key(SDL_SCANCODE_W); key(SDL_SCANCODE_SPACE); key(SDL_SCANCODE_E);
-            SDL_Event event{}; event.type = SDL_EVENT_MOUSE_MOTION; event.motion.windowID = id; event.motion.xrel = 200; event.motion.yrel = 100; push(event);
+            key(SDL_SCANCODE_I); key(SDL_SCANCODE_3); key(SDL_SCANCODE_Q);
+            SDL_Event event{}; event.type = SDL_EVENT_MOUSE_WHEEL; event.wheel.windowID = id; event.wheel.y = 1; push(event);
+            event = {}; event.type = SDL_EVENT_MOUSE_BUTTON_DOWN; event.button.windowID = id;
+            event.button.button = SDL_BUTTON_RIGHT; event.button.down = true; push(event);
+            event = {}; event.type = SDL_EVENT_MOUSE_MOTION; event.motion.windowID = id; event.motion.xrel = 200; event.motion.yrel = 100; push(event);
             event = {}; event.type = SDL_EVENT_MOUSE_BUTTON_DOWN; event.button.windowID = id; event.button.button = SDL_BUTTON_LEFT; event.button.down = true; push(event);
         } else if (mode == "focus-loss") focus(false);
         else if (mode == "resize") Require(SDL_SetWindowSize(native, 1000, 700), "Cannot resize owned SDL window");
@@ -66,9 +70,12 @@ int main(int argc, char** argv) {
         }
         Require(expected_failure == (mode == "resize" || mode == "minimize"), "Window failure classification changed");
         const auto final = app.DebugValues();
-        if (mode == "input")
-            Require(final.position && (*final.position)[0] == (*initial.position)[0] && (*final.position)[2] == (*initial.position)[2],
-                    "Player input moved the static scenario");
+        if (mode == "input") {
+            const bool walking = options.profile_scenario == "walk";
+            Require(final.position && (*final.position)[2] == (*initial.position)[2] &&
+                    (walking ? (*final.position)[0] > (*initial.position)[0] : (*final.position)[0] == (*initial.position)[0]),
+                    "Player input changed the scripted path");
+        }
         if (mode == "escape" || mode == "focus-escape")
             Require(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(800), "Queued Escape did not cancel promptly");
         Require(app.Shutdown().Succeeded() && app.Shutdown().Succeeded(), "Scenario shutdown did not preserve cleanup facts");

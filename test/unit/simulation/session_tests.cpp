@@ -65,7 +65,13 @@ namespace {
         explicit Fixture(const World::BlockDefinition& definition, glm::vec3 position = {0.5f, 200.9f, 0.5f}) {
             Register(registry);
             world = World::VoxelWorld::Create(definition, {424242, 2, false});
-            session = SimulationSession::Create(registry, *world, {position, 0, 0});
+            InventoryConfig config;
+            config.items = {{"stone", 1, 1, 2}, {"fruit"}, {"oak_planks", 1, 1, 8}};
+            config.items[0].block_placer = BlockPlacer{"stone"};
+            config.items[2].block_placer = BlockPlacer{"oak_planks"};
+            config.initial_player = {{"stone", 3}, {"fruit", 1}, {"oak_planks", 7}};
+            config.initial_bindings = {"stone", "fruit", "oak_planks"};
+            session = SimulationSession::Create(registry, *world, {position, 0, 0}, config);
             std::size_t count = 0;
             registry.Each<const Character::PlayerComponent>([&](ECS::EntityId entity, const Character::PlayerComponent&) { player = entity; ++count; });
             Require(count == 1, "Factory did not produce exactly one player");
@@ -73,17 +79,22 @@ namespace {
             registry.Each<const Transform>([&](ECS::EntityId, const Transform&) { ++count; });
             Require(count == 1, "Factory retained a duplicate camera entity");
         }
+        void Select(int slot) {
+            Require(session->EditInventory(session->VersionOf(player), {EditKind::Select, {}, {}, 0, false, slot})
+                    == InventoryError::None, "Cannot select slot");
+        }
         SessionDiagnostics Capture() const { return SessionDiagnosticsAdapter::Capture(*session); }
         void Block(glm::ivec3 cell, uint16 id = 5) {
             Require(world->TryEdit({World::EditOperation::Set, cell, id}).Accepted(), "Fixture edit rejected");
         }
     };
     void Compare(const SessionDiagnostics& a, const SessionDiagnostics& b) {
-        Exact(a.state, b.state, "state"); Exact(a.selected_block, b.selected_block, "selected material");
+        Exact(a.state, b.state, "state"); Exact(a.selected_slot, b.selected_slot, "selected slot");
+        Exact(a.binding, b.binding, "bound material");
+        Require(a.material == b.material, "Resolved material differs");
         Exact(a.resume_pending, b.resume_pending, "resume pending"); Exact(a.motion.has_value(), b.motion.has_value(), "motion available");
         Near(a.budget_seconds, b.budget_seconds, 1e-9, "budget");
         Near(a.edit_cooldown, b.edit_cooldown, 1e-6, "edit cooldown");
-        Near(a.material_cooldown, b.material_cooldown, 1e-6, "material cooldown");
         if (!a.motion) return;
         const auto& x = *a.motion; const auto& y = *b.motion;
         Near(x.pose.position, y.pose.position, "position");
@@ -141,15 +152,134 @@ namespace {
         Compare(diagnostic, a.Capture());
         const auto right = b.session->Advance(seconds, input, pointer);
         Compare(left, right); Compare(a.Capture(), b.Capture());
-        if (left.edit) Commit(a, b, *left.edit);
+        Exact(left.requires_commit, right.requires_commit, "commit boundary");
+        if (left.requires_commit) {
+            a.session->CommitFrame(*a.world, left);
+            b.session->CommitFrame(*b.world, right);
+            Exact(a.session->LastPlayerFailure(), b.session->LastPlayerFailure(), "player outcome");
+            Exact(a.world->Digest(), b.world->Digest(), "world digest");
+            const auto x = a.session->InspectInventory(a.player), y = b.session->InspectInventory(b.player);
+            Require(x.stock == y.stock && x.player == y.player, "Inventory after commit differs");
+            Compare(a.Capture(), b.Capture());
+        } else if (left.edit) Commit(a, b, *left.edit);
         return left;
     }
+    void PlacementTransactions(const World::BlockDefinition& definition) {
+        constexpr glm::ivec3 support{2,201,0}, target{1,201,0};
+        AdvanceInput put;
+        put.player.sensor = put.place = put.remove = true;
+        Fixture f(definition), other(definition);
+        f.Block(support);
+        other.Block(support);
+        auto& player = f.registry.GetComponent<PlayerInventory>(f.player);
+        std::swap(player.stacks[0].item.quantity, player.stacks[1].item.quantity);
+        player.bindings[1] = "stone";
+        player.bindings.push_back("stone"); // Suspended belt slot.
+        const auto initial = f.session->InspectInventory(f.player);
+        const auto foreign = other.session->Advance(0,put);
+        for (int remaining = 2; remaining >= 0; --remaining) {
+            const auto before = f.session->InspectInventory(f.player);
+            auto result = f.session->Advance(.1, put);
+            Require(result.requires_commit && result.edit && result.edit->position == target &&
+                    result.edit->id == 5 && result.edit->operation == World::EditOperation::Set, "Missing placement");
+            Throws<Rejected>([&] { f.session->EditInventory(before.Version(), {EditKind::Unbind}); });
+            Throws<Rejected>([&] { f.session->CommitFrame(*other.world,result); });
+            Throws<Rejected>([&] { f.session->CommitFrame(*f.world,foreign); });
+            Require(f.session->InspectInventory(f.player)==before && f.world->QueryBlock(target).block.block_id==1,
+                    "Candidate escaped before commit");
+            result.edit.reset();
+            f.session->CommitFrame(*f.world,result);
+            Throws<Rejected>([&] { f.session->CommitFrame(*f.world,result); });
+            const auto after = f.session->InspectInventory(f.player);
+            // Revalidation normally filters these before TryEdit. Exercise the publication
+            // boundary separately with actual World results and the same prepared debit.
+            const auto unchanged = f.world->TryEdit({World::EditOperation::Set,target,5});
+            const auto rejected = f.world->TryEdit({World::EditOperation::Set,{1,-1,0},5});
+            Require(unchanged.status==World::EditStatus::Unchanged && rejected.status==World::EditStatus::Rejected &&
+                    SessionDiagnosticsAdapter::AfterPlacement(unchanged,before,after)==before &&
+                    SessionDiagnosticsAdapter::AfterPlacement(rejected,before,after)==before,
+                    "No-op or rejected World result published a debit");
+            const auto& layout = *after.player;
+            Require(f.world->QueryBlock(target).block.block_id==5 && after.stock.Count("stone")==remaining &&
+                    after.stock.revision==before.stock.revision+1 && layout.selected==0 &&
+                    after.stock.used==initial.stock.used-(remaining ? 1 : 2) &&
+                    !StackAt(f.session->InventoryRules(),layout,{0,0}), "Placement did not consume first stack");
+            for (int slot : {0,1,3}) Require(layout.bindings[slot]==(remaining ? "stone" : ""), "Stale binding");
+            if (remaining) Require(layout.stacks[0].cell==Cell{1,0} && layout.stacks[0].item.quantity==remaining,
+                                   "Unexpected repack");
+            f.world->TryEdit({World::EditOperation::Remove,target});
+            Require(!f.session->Advance(.1,put).edit, "Held input ignored cooldown");
+        }
+        Require(!f.session->Advance(.1,put).edit && f.world->QueryBlock(support).block.block_id==5,
+                "Empty hand fell back to another material or removal");
+        const ItemAmount stone{"stone",1};
+        Require(f.session->TransferInventory(f.session->VersionOf(f.player),Transfer::Store,{&stone,1})==InventoryError::None &&
+                player.bindings[0].empty() && player.bindings[3].empty(), "Restock restored bindings");
+
+        other.session->Pause();
+        other.session->Resume();
+        Throws<Rejected>([&]{ other.session->CommitFrame(*other.world,foreign); });
+        Require(other.session->ItemCount(other.player,"stone")==3 && other.world->QueryBlock(target).block.block_id==1,
+                "Cancelled placement published");
+        other.Select(1);
+        other.session->Advance(0,{});
+        other.session->Advance(.1,put);
+        Require(!other.session->Advance(.1,put).edit, "Fruit placed or removed a block");
+        other.Select(2);
+        Require(!other.session->Advance(.1,put).edit, "Selection reset cooldown");
+        const auto cancelled = other.session->Advance(.1,put);
+        Require(cancelled.edit && cancelled.edit->id==8, "Selection did not choose oak");
+        other.Block(target,8);
+        const auto stock = other.session->InspectInventory(other.player);
+        Require(other.world->TryEdit(*cancelled.edit).status==World::EditStatus::Unchanged, "Expected no-op");
+        other.session->CommitFrame(*other.world,cancelled);
+        Require(other.session->LastPlayerFailure()==ActionFailure::InvalidTarget &&
+                other.session->InspectInventory(other.player)==stock, "Occupied destination charged");
+        other.world->TryEdit({World::EditOperation::Remove,target});
+        other.session->Advance(.1,put);
+        const auto stale = other.session->Advance(.1,put);
+        other.world->TryEdit({World::EditOperation::Remove,support});
+        other.session->CommitFrame(*other.world,stale);
+        Require(other.session->InspectInventory(other.player)==stock && other.world->QueryBlock(target).block.block_id==1,
+                "Vanished support permitted placement");
+
+        for (bool exhausted : {true,false}) {
+            Fixture fault(definition);
+            fault.Block(support);
+            auto& inventory = fault.registry.GetComponent<InventoryStock>(fault.player);
+            if (exhausted) inventory.revision = std::numeric_limits<std::uint64_t>::max();
+            const auto before = fault.session->InspectInventory(fault.player);
+            const auto frame = fault.session->Advance(0,put);
+            if (exhausted) {
+                fault.session->CommitFrame(*fault.world,frame);
+                Require(fault.session->State()==SessionState::Ready && fault.session->LastPlayerFailure()!=ActionFailure::None,
+                        "Inventory revision overflow ignored");
+            } else {
+                fail_new_after = 0;
+                try {
+                    fault.session->CommitFrame(*fault.world,frame);
+                    fail_new_after = -1;
+                    Require(false, "Missing allocation fault");
+                } catch (const PlacementFailed& error) {
+                    fail_new_after = -1;
+                    Require(error.Stage()==PlacementStage::PrepareInventory &&
+                            fault.session->State()==SessionState::Failed, "Wrong failure stage");
+                    static_cast<void>(Throws<std::bad_alloc>([&]{ std::rethrow_if_nested(error); }));
+                    Throws<Rejected>([&]{ fault.session->Advance(0,put); });
+                }
+            }
+            Throws<Rejected>([&]{ fault.session->CommitFrame(*fault.world,frame); });
+            Require(inventory==before.stock && fault.registry.GetComponent<PlayerInventory>(fault.player)==*before.player &&
+                    fault.world->QueryBlock(target).block.block_id==1, "Preparation failure partially committed");
+        }
+    }
+
     void FactoryAndTiming(const World::BlockDefinition& definition) {
         ECS::Registry missing;
         Throws<Rejected>([&] { SimulationSession::Create(missing, *World::VoxelWorld::Create(definition, {424242, 2, false})); });
         Fixture a(definition), b(definition);
         const auto initial_b = b.Capture();
-        AdvanceInput input; input.player.forward = input.player.jump = input.player.next_block = true;
+        AdvanceInput input; input.player.forward = input.player.jump = true;
         auto& body = a.registry.GetComponent<Physics::RigidBody>(a.player);
         body.on_ground = true;
         const auto jump = a.session->Advance(0, input);
@@ -162,7 +292,7 @@ namespace {
         const auto before_pause = a.Capture();
         a.session->Pause();
         Require(a.session->State() == SessionState::Paused && a.Capture().budget_seconds == 0, "Pause failed");
-        Near(a.Capture().material_cooldown, before_pause.material_cooldown, 0, "pause keeps material cooldown");
+        Exact(a.Capture().binding, before_pause.binding, "pause keeps material");
         Throws<Rejected>([&] { a.session->Advance(0.1, input); });
         a.session->Resume();
         const auto recovered = a.session->Advance(100, input);
@@ -286,8 +416,10 @@ namespace {
             input.player.right = step >= 24 && step < 30;
             input.player.jump = step == 2 || step == 12;
             input.player.sensor = step >= 30 && step < 35;
-            input.player.next_block = step == 4 || step == 5 || step == 20;
-            input.player.previous_block = step == 21;
+            if (step == 4 || step == 5 || step == 20 || step == 21) {
+                a.Select(step % 3);
+                b.Select(step % 3);
+            }
             input.place = step >= 8 && step < 14;
             input.remove = step >= 14 && step < 18;
             pointer = {{{step == 36 ? 100.0 : 0, step == 36 ? 2000.0 : 0, step == 36 ? 50.0 : 0},
@@ -402,6 +534,7 @@ int main(int argc, char** argv) {
         Require(static_cast<bool>(file), "Cannot read block configuration");
         const auto definition = SymoCraft::World::BlockDefinition::FromConfig(
             std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()));
+        PlacementTransactions(definition);
         FactoryAndTiming(definition);
         FactoryAllocationFailure(definition);
         RejectionAndOwnership(definition);

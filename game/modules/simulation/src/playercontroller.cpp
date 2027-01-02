@@ -4,8 +4,6 @@
 #include <symocraft/simulation/player_math.h>
 #include <symocraft/world/constants.h>
 #include <symocraft/world/world.h>
-#include <iostream>
-#include <string_view>
 #include <stdexcept>
 
 namespace SymoCraft::PlayerController {
@@ -28,14 +26,12 @@ namespace SymoCraft::PlayerController {
         if (!input.allow_input) return result;
 
         if (input.place && placement_debounce <= 0.0f) {
-            if (input.selected_block >= 0 && static_cast<std::size_t>(input.selected_block) < kBlockInventor.size() &&
-                hit.hit_normal != glm::vec3(0.0f)) {
-                const auto block_id = kBlockInventor[input.selected_block];
+            if (input.material && hit.hit_normal != glm::vec3(0.0f)) {
+                const auto block_id = *input.material;
                 const glm::vec3 position = hit.block_center + hit.hit_normal;
                 const auto coordinate = World::TryToBlockCoord(position);
                 const auto selected_rule = world.DescribeBlock(block_id);
-                if (!selected_rule) throw std::logic_error("Selected inventory block is not defined in this world");
-                bool can_place = coordinate && position.y >= 0.0f && position.y < k_chunk_height;
+                bool can_place = selected_rule && selected_rule->m_is_solid && coordinate && position.y >= 0.0f && position.y < k_chunk_height;
                 if (can_place) {
                     const auto existing = world.QueryBlock(*coordinate);
                     can_place = existing.status == World::BlockQueryStatus::Found;
@@ -45,7 +41,7 @@ namespace SymoCraft::PlayerController {
                         can_place = !existing_rule->m_is_solid;
                     }
                 }
-                if (can_place && selected_rule->m_is_solid) {
+                if (can_place) {
                     const auto& hit_box = registry.GetComponent<Physics::HitBox>(player);
                     const glm::vec3 center = transform.position + hit_box.offset;
                     const glm::vec3 block_min = glm::floor(position);
@@ -62,14 +58,5 @@ namespace SymoCraft::PlayerController {
             placement_debounce = 0.2f;
         }
         return result;
-    }
-
-    void DisplayCurrentBlockName(int selected_block)
-    {
-        static constexpr std::array<std::string_view, 12> names{
-            "", "Air Block", "Grass", "Sand", "Dirt", "Stone", "Oak Log", "Oak Leaves",
-            "Oak Planks", "Water Still", "Birch Plank", "Cobble Stone"};
-        if (selected_block >= 0 && static_cast<std::size_t>(selected_block) < kBlockInventor.size())
-            std::cout << "Current block is " << names[kBlockInventor[selected_block]] << std::endl;
     }
 }

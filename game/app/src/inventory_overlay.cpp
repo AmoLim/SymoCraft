@@ -3,6 +3,7 @@
 #include "demo_overlay.h"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <string_view>
 
 namespace SymoCraft::Application::Detail {
@@ -27,10 +28,50 @@ namespace SymoCraft::Application::Detail {
                 "            ", "         Y  ", "        Yob ", "     o Yob  ",
                 "     bYob   ", "     Yob    ", "    Yob     ", "   Yob      ",
                 "  Yob       ", " Yob        ", " ob         ", "            "};
-            if (id == "plank") return {
+            if (id == "oak_planks") return {
                 "            ", "            ", "  YYYYYYYYY ", " YoYYooooob ",
                 " oooooYooob ", " bbbbbbbbb  ", "  YYYYYYYYY ", " YoooooYYob ",
                 " ooYoooooob ", " bbbbbbbbb  ", "            ", "            "};
+            if (id == "birch_planks") return {
+                "            ", "  WWWWWWWWW ", " WpppWWpppY ", " ppYpppppYp ",
+                " YYYYYYYYY  ", "  WWWWWWWWW ", " WpWppppWpp ", " ppYppYpppY ",
+                " YYYYYYYYY  ", "  WWWWWWWWW ", " ppYppppYpp ", "            "};
+            if (id == "stone") return {
+                "            ", "            ", "   wwwwww   ", "  wSSwwSSs  ",
+                " wSSSSSSSSs ", " SSSSSSssSs ", " SSSSssSSss ", " SSssSSSsss ",
+                " sSSSSssss  ", "  sssssss   ", "            ", "            "};
+            if (id == "cobblestone") return {
+                "            ", "  www www   ", " wSSs wSSSs ", " ssss sssss ",
+                "  ww wwww s ", " wSs SSSs w ", " sss ssss s ", " wwww ww ww ",
+                " wSSs Ss Ss ", " ssss ss ss ", "  ssssssss  ", "            "};
+            if (id == "sand") return {
+                "            ", "  WWWWWWWW  ", " WpppppWppY ", " pppYpppppY ",
+                " ppWWppYppY ", " pppppppppY ", " ppYppppWpY ", " pppppYpppY ",
+                " ppWppppppY ", " YppppYppYY ", "  YYYYYYYY  ", "            "};
+            if (id == "dirt") return {
+                "            ", "  oooooooo  ", " ooboooYooo ", " boooobooob ",
+                " oboobboobb ", " oooobooobb ", " boboooobob ", " bbooobboob ",
+                " obbobboobb ", " boobbbobbb ", "  bbbbbbbb  ", "            "};
+            if (id == "grass_block") return {
+                "            ", "  GGGGGGGG  ", " GGGgGGGGgG ", " gGGgggGGgg ",
+                " gggoGggggg ", " ogboogooGb ", " boboooobob ", " bbooobboob ",
+                " obbobboobb ", " boobbbobbb ", "  bbbbbbbb  ", "            "};
+            if (id == "oak_log") return {
+                "            ", "  bbbbbbbb  ", " boooooooob ", " boYYYYYYob ",
+                " boYooooYob ", " boYoYYoYob ", " boYoYYoYob ", " boYooooYob ",
+                " boYYYYYYob ", " boooooooob ", "  bbbbbbbb  ", "            "};
+            if (id == "oak_leaves") return {
+                "            ", "    GGG GG  ", "   GGGgGGGG ", " GGGgGGggGg ",
+                " GGggggGGg  ", " ggGGgbgggg ", "  GGgbggGgg ", " gggbggGGg  ",
+                "  gbgGgggg  ", "  bggg gg   ", " b          ", "            "};
+            if (id == "wood") return {
+                "            ", "       b o  ", "     ooobbo ", "    obbooob ",
+                "   oobbbob  ", "  oobbboo   ", " ooobboob   ", " Yobboob    ",
+                " oYbooob    ", "  ooYob     ", "   bob      ", "            "};
+            if (id == "oak_seed") return {
+                "            ", "     b  GG  ", "    b GGGg  ", "   obogg    ",
+                "  bbbbbbb   ", " booooooob  ", " bbbbbbbbb  ", "  oYooooo   ",
+                "  oYoooob   ", "   oooob    ", "    obb     ", "            "};
             if (id == "chest") return {
                 "            ", "  oooooooo  ", " YYYoYYoYYY ", " YooooooooY ",
                 " oooowwoooo ", " bbbbSSbbbb ", " oooowwoooo ", " YobooooYoY ",
@@ -53,6 +94,7 @@ namespace SymoCraft::Application::Detail {
             switch (value) {
             case 'g': return 0x36886a; case 'G': return 0x90db78;
             case 'r': return 0xb33d4e; case 'R': return 0xff6a56;
+            case 'p': return 0xefd39b;
             case 'Y': return gold; case 'o': return 0xd78947; case 'b': return 0x864737;
             case 's': return 0x516578; case 'S': return 0x94a6b5; case 'w': return 0xd5e4e8;
             default: return white;
@@ -109,8 +151,12 @@ namespace SymoCraft::Application::Detail {
                         if (outline) {
                             auto shadow = Inset(run,-line);
                             shadow.h += line;
-                            Fill(shadow,dim ? 0xb4b5a3 : ink);
-                        } else Fill(run,dim ? 0xc4c6b5 : Pigment(color));
+                            Fill(shadow,dim ? muted : ink);
+                        } else {
+                            const Color rgb = Pigment(color);
+                            // Retain the details of the proposed item in the faded preview.
+                            Fill(run, dim ? ((rgb & 0xfefefe) >> 1) + ((paper & 0xfefefe) >> 1) : rgb);
+                        }
                     }
                 }
             }
@@ -146,6 +192,58 @@ namespace SymoCraft::Application::Detail {
                 Cut(Inset(b,1.4f*u),2*u,color);
             }
         };
+    }
+
+    std::optional<ItemTooltip> DescribeItem(const InventoryLayout& l, const InventoryView& view,
+                                            const Simulation::InventoryConfig& config) {
+        if (!view.open || view.drag || !view.inventory.player || l.unit<=0) return {};
+        const auto& player = *view.inventory.player;
+        const auto at = view.hover;
+        Box anchor;
+        std::string_view id;
+        std::string amount;
+        bool rotated = false;
+        if (at.region==Region::Grid) {
+            const auto* stack = Simulation::StackAt(config,player,at.cell);
+            if (!stack) return {};
+            id = stack->item.id;
+            amount = "STACK " + std::to_string(stack->item.quantity);
+            anchor = l.Cells(at.cell);
+            rotated = stack->rotated;
+        } else if (at.region==Region::Gear) {
+            id = player.equipment.at(at.index);
+            anchor = l.gear.at(at.index);
+            amount = "EQUIPPED 1";
+        } else if (at.region==Region::Hotbar && at.index>=0 && at.index<player.unlocked) {
+            id = player.bindings.at(at.index);
+            amount = "TOTAL " + std::to_string(view.inventory.stock.Count(id));
+            anchor = l.hotbar.at(at.index);
+        } else return {};
+        const auto* item = config.Find(id);
+        if (!item) return {};
+        const auto label = [](std::string value) {
+            for (auto& c : value) c = c=='_' ? ' ' : char(std::toupper(static_cast<unsigned char>(c)));
+            return value;
+        };
+        ItemTooltip tip;
+        tip.lines = {label(item->id), amount + "   LIMIT " + std::to_string(item->stack_limit),
+                     "SIZE " + std::to_string(rotated ? item->height : item->width) + " X " +
+                     std::to_string(rotated ? item->width : item->height),
+                     item->rotatable ? "ROTATION YES" : "ROTATION NO",
+                     item->PlacementBlock() ? "PLACES " + label(item->block_placer->block) : "CANNOT PLACE"};
+        float columns = 0;
+        for (const auto& line : tip.lines) columns = std::max(columns,float(line.size()));
+        const float gap = 7*l.unit;
+        const float right = anchor.x+anchor.w;
+        const bool left = l.screen_w-right < anchor.x;
+        const float available = (left ? anchor.x : l.screen_w-right)-2*gap;
+        tip.scale = std::min({std::max(1.f,std::round(2*l.unit)),available/(6*columns+14),
+                              (l.screen_h-2*gap)/65});
+        if (tip.scale<=0) return {};
+        const float w = (6*columns+14)*tip.scale, h = 65*tip.scale;
+        tip.bounds = {left ? anchor.x-gap-w : right+gap,
+                      std::clamp(anchor.y+(anchor.h-h)/2,gap,l.screen_h-h-gap),w,h};
+        return tip;
     }
 
     CharacterMeshData DrawInventory(const InventoryLayout& l, const InventoryView& view,
@@ -194,7 +292,7 @@ namespace SymoCraft::Application::Detail {
                                                      stack.rotated ? def->width : def->height),1.5f*u);
                 const auto hovered = l.Cells(hover.cell);
                 const bool focus = hover.region==Region::Grid && b.Contains(hovered.x+l.step/2,hovered.y+l.step/2);
-                const bool source = drag && drag->slot==Simulation::EquipmentSlot::None && drag->source==stack.cell;
+                const bool source = drag && drag->binding<0 && drag->slot==Simulation::EquipmentSlot::None && drag->source==stack.cell;
                 c.Slot(b,u,focus && !drag ? 0xffefc5 : 0xece5d3);
                 if (focus && !drag) c.Frame(Inset(b,2*u),0xd99843,2*u);
                 const bool small = def->Area()==1;
@@ -205,13 +303,19 @@ namespace SymoCraft::Application::Detail {
                 const bool split_here = source && drag->split && hover.region!=Region::Grid;
                 c.Count(Inset(b,5*u),split_here ? drag->count : stack.item.quantity,u);
             }
-            if (drag && hover.region==Region::Grid) {
-                const auto* item = config.Find(drag->id);
-                const auto b = l.Cells(view.Anchor(),drag->rotated ? item->height : item->width,
-                                        drag->rotated ? item->width : item->height);
-                if (preview==green) c.Icon(drag->id,Inset(b,8*u),drag->rotated,true);
-                c.Frame(Inset(b,2*u),preview,3*u);
-                if (drag->split) c.Count(Inset(b,8*u),drag->count,u);
+            if (drag && view.candidate.primary) {
+                const auto outline = [&](const Simulation::InventoryFootprint& footprint, const Simulation::ItemAmount& item) {
+                    const auto b = l.Cells(footprint.cell,footprint.width,footprint.height);
+                    if (preview==green) {
+                        c.Fill(Inset(b,3*u),0xe0efdc);
+                        const auto size = std::min({b.w-18*u,b.h-18*u,90*u});
+                        c.Icon(item.id,{b.x+(b.w-size)/2,b.y+(b.h-size)/2,size,size},footprint.rotated,true);
+                        c.Count(Inset(b,8*u),item.quantity,u);
+                    }
+                    c.Frame(Inset(b,2*u),preview,3*u);
+                };
+                outline(*view.candidate.primary,view.candidate.item);
+                if (view.candidate.displaced) outline(*view.candidate.displaced,view.candidate.other);
             }
             if (view.feedback!=Simulation::InventoryError::None) {
                 const std::string_view reason = Simulation::InventoryMessage(view.feedback);
@@ -241,7 +345,19 @@ namespace SymoCraft::Application::Detail {
                 c.Count(Inset(b,6*u),stock.Count(id),u);
             }
             c.Text(std::to_string(i+1),b.x+7*u,b.y+7*u,1.5f*u,selected ? 0x95561e : muted);
-            if (drag && hover.region==Region::Hotbar && hover.index==i) c.Frame(b,preview,4*u);
+            if (drag && drag->binding==i) c.Frame(b,drag->unbind ? red : 0x39759a,3*u);
+            else if (hover.region==Region::Hotbar && hover.index==i) c.Frame(b,drag ? preview : green,3*u);
+        }
+        if (const auto tip = DescribeItem(l,view,config)) {
+            const auto b = tip->bounds;
+            const float s = tip->scale;
+            c.Cut(b,4*s,ink);
+            c.Cut(Inset(b,s),3*s,white);
+            c.Cut({b.x+s,b.y+s,b.w-2*s,15*s},3*s,forest);
+            for (int i=0; i<5; ++i) {
+                c.Text(tip->lines[i],b.x+7*s,b.y+(i ? 9+11*i : 5)*s,s,
+                       i==0 ? white : (i==4 ? forest : ink));
+            }
         }
         return std::move(c.mesh);
     }

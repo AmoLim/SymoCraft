@@ -1,4 +1,6 @@
 #include "world_test_access.h"
+#include <symocraft/simulation/session.h>
+#include <symocraft/simulation/component.h>
 #include <cstdlib>
 #include <array>
 #include <fstream>
@@ -9,6 +11,44 @@
 namespace {
     thread_local bool fail_allocation = false;
     void Require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+    // Only the World test fixture can exhaust a live chunk's revision.
+    void PlacementAtRevisionLimit(SymoCraft::World::VoxelWorld& world) {
+        using namespace SymoCraft;
+        using namespace Simulation;
+        ECS::Registry registry;
+        registry.RegisterComponent<Transform>("Transform");
+        registry.RegisterComponent<PhysicsStepOrder>("PhysicsStepOrder");
+        registry.RegisterComponent<Physics::RigidBody>("RigidBody");
+        registry.RegisterComponent<Physics::HitBox>("HitBox");
+        registry.RegisterComponent<Character::CharacterComponent>("Character");
+        registry.RegisterComponent<Character::PlayerComponent>("Player");
+        InventoryConfig config;
+        config.items = {{"stone"}, {"wood"}};
+        config.items.front().block_placer = BlockPlacer{"stone"};
+        config.initial_player = {{"stone",1}};
+        config.initial_bindings = {"stone"};
+        auto session = SimulationSession::Create(registry,world,{{.5f,200.9f,.5f},0,0},config);
+        const auto owner = session->PlayerEntity();
+        const auto before = session->InspectInventory(owner);
+        const World::BlockCoord support{2,201,0}, target{1,201,0};
+        world.TryEdit({World::EditOperation::Set,support,5});
+        AdvanceInput input;
+        input.place = true;
+        const auto frame = session->Advance(0,input);
+        Require(frame.edit && frame.edit->position==target, "Missing placement");
+        World::WorldTestAccess::Chunk(world,{0,0}).content_revision = std::numeric_limits<World::Revision>::max();
+        try {
+            session->CommitFrame(world,frame);
+            Require(false, "Placement ignored world revision exhaustion");
+        } catch (const PlacementFailed& error) {
+            Require(error.Stage()==PlacementStage::EditWorld && session->State()==SessionState::Failed &&
+                    world.QueryBlock(target).block.block_id==1 &&
+                    registry.GetComponent<InventoryStock>(owner)==before.stock &&
+                    registry.GetComponent<PlayerInventory>(owner)==*before.player, "Partial placement");
+            try { std::rethrow_if_nested(error); } catch (const std::overflow_error&) { return; }
+            Require(false, "Lost World failure");
+        }
+    }
     template<class Exception, class Callback> void Throws(Callback callback) {
         try { callback(); } catch (const Exception&) { return; }
         throw std::runtime_error("Expected exception was not thrown");
@@ -53,6 +93,7 @@ int main(int argc, char** argv) {
         }
         auto world = VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
         auto other = VoxelWorld::Create(definition, {424242, 2, false}, nullptr, true);
+        PlacementAtRevisionLimit(*other);
         const BlockCoord target{0, 200, 0};
         world->TryEdit({EditOperation::Set, target, 12});
         auto token = *world->CaptureHarvestTarget(target);

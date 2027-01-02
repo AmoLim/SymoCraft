@@ -11,5 +11,5 @@ initial:
   - {id: seed, count: 20}
   - {id: fruit, count: 5}
   - {id: stick, count: 9}
-  - {id: plank, count: 7}
-hotbar: [seed, fruit, plank]
+  - {id: oak_planks, count: 7}
+hotbar: [seed, fruit, oak_planks]

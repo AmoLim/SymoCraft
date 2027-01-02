@@ -3,6 +3,7 @@
 
 #include <symocraft/ecs/entity.h>
 #include <symocraft/foundation/document.h>
+#include <symocraft/world/block_definition.h>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,10 @@
 
 namespace SymoCraft::Simulation {
     enum class EquipmentSlot { Back, Waist, None };
+    struct BlockPlacer {
+        std::string block;
+        std::optional<World::BlockId> resolved; // Rebuilt from the current world at session creation.
+    };
     struct ItemDefinition {
         std::string id;
         int width = 1, height = 1;
@@ -20,6 +25,10 @@ namespace SymoCraft::Simulation {
         bool rotatable = false;
         EquipmentSlot slot = EquipmentSlot::None;
         int extra_rows = 0, extra_slots = 0;
+        std::optional<BlockPlacer> block_placer;
+        std::optional<World::BlockId> PlacementBlock() const {
+            return block_placer ? block_placer->resolved : std::nullopt;
+        }
         int Area() const { return width * height; }
     };
     struct ItemAmount {
@@ -78,7 +87,7 @@ namespace SymoCraft::Simulation {
     };
     const char* InventoryMessage(InventoryError error);
     const ItemStack* StackAt(const InventoryConfig& config, const PlayerInventory& player, Cell cell);
-    enum class EditKind { Move, Organize, Bind, Equip, Unequip, Select };
+    enum class EditKind { Move, Organize, Bind, Equip, Unequip, Select, SwapBindings, Unbind };
     struct InventoryEdit {
         EditKind kind{};
         Cell from{}, to{};
@@ -86,6 +95,19 @@ namespace SymoCraft::Simulation {
         bool rotated{};
         int index{}; // Zero-based hotbar index.
         EquipmentSlot slot = EquipmentSlot::None;
+        int other_index{}; // Destination for SwapBindings.
+    };
+    struct InventoryFootprint {
+        Cell cell;
+        int width{}, height{};
+        bool rotated{};
+        bool operator==(const InventoryFootprint&) const = default;
+    };
+    // The proposed rectangles are also returned for rejected fits (red outlines).
+    struct InventoryPreview {
+        enum class Operation { None, Move, Split, Merge, Swap, Unequip } operation{};
+        std::optional<InventoryFootprint> primary, displaced;
+        ItemAmount item, other;
     };
     enum class Transfer { Store, Take };
 }

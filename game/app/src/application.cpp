@@ -209,7 +209,6 @@ namespace SymoCraft::Application {
             intent.descend = input.Down(Key::LeftControl); intent.forward = input.Down(Key::W);
             intent.backward = input.Down(Key::S); intent.right = input.Down(Key::D);
             intent.left = input.Down(Key::A); intent.jump = input.Down(Key::Space);
-            intent.next_block = input.Down(Key::E); intent.previous_block = input.Down(Key::Q);
             result.place = input.right_button; result.remove = input.left_button;
             return result;
         }
@@ -268,7 +267,7 @@ namespace SymoCraft::Application {
             options.sky_preset = option_strings[4];
         }
         bool DemoMode() const noexcept { return options.npc_scene == "demo"; }
-        bool UsesInventory() const { return renderer->Modern() && !scenario && !DemoMode(); }
+        bool UsesInventory() const { return !scenario && !DemoMode(); }
         void AssembleRun(PreparedWorld& prepared) {
             run->world = std::move(prepared.instance);
             Assembled(Detail::AssemblyStage::World);
@@ -502,7 +501,7 @@ namespace SymoCraft::Application {
             Detail::InventoryRouting routing;
             if (use_inventory) {
                 auto& inventory = state.run->inventory;
-                routing = inventory.Route(*state.run->session, state.input, window.Width(), window.Height());
+                routing = inventory.Route(*state.run->session, state.input, window.Width(), window.Height(), state.renderer->Modern());
                 if (routing.cursor_changed) window.SetCursorMode(inventory.View().open ? CursorMode::Normal : CursorMode::Lock);
             }
             if (use_inventory ? routing.close_window : state.input.Down(Key::Escape)) {
@@ -546,14 +545,19 @@ namespace SymoCraft::Application {
                     intent = MapInput(state.input);
                     if (routing.suppress_world) {
                         intent.allow_interaction = intent.place = intent.remove = false;
-                        intent.player.next_block = intent.player.previous_block = false;
                     } else {
+                        state.pointers.reserve(state.input.pointer_events.size());
+                        for (const auto& event : state.input.pointer_events) {
+                            if (event.kind == InputKind::Motion)
+                                state.pointers.push_back({event.mouse_dx, event.mouse_dy, event.scroll_y});
+                            // A short click can end before held buttons are sampled.
+                            if (event.kind == InputKind::Press) {
+                                if (event.right) intent.place = true;
+                                else intent.remove = true;
+                            }
+                        }
                         if (routing.block_left) intent.remove = false;
                         if (routing.block_right) intent.place = false;
-                        state.pointers.reserve(state.input.pointer_events.size());
-                        for (const auto& event : state.input.pointer_events)
-                            if (event.kind == InputKind::Motion || (!use_inventory && event.kind == InputKind::Wheel))
-                                state.pointers.push_back({event.mouse_dx, event.mouse_dy, event.scroll_y});
                     }
                 }
                 if (state.DemoMode()) intent.allow_interaction = false;
@@ -563,7 +567,7 @@ namespace SymoCraft::Application {
                 const auto& result = *state.run->last_result;
                 SYMOCRAFT_PROFILE_PLOT("physics.steps [per frame]", result.statistics.physical_steps);
                 if (result.requires_commit) state.run->session->CommitFrame(world, result);
-                else if (result.edit) world.TryEdit(*result.edit);
+                else if (result.edit && result.edit->operation == World::EditOperation::Remove) world.TryEdit(*result.edit);
                 if (state.npc_config.IsDefined()) {
                     for (std::size_t i = 0; i < state.run->brains.size(); ++i) {
                         const auto transitions = state.run->brains[i]->DrainTransitions();
@@ -667,9 +671,11 @@ namespace SymoCraft::Application {
                 }
             }
 
-            if (use_inventory) {
+            if (use_inventory && state.renderer->Modern()) {
                 if (auto mesh = state.run->inventory.Redraw(*state.run->session, window.Width(), window.Height()))
                     state.renderer->SetInventoryMesh(*mesh);
+            } else if (use_inventory) {
+                state.run->inventory.Refresh(*state.run->session, window.Width(), window.Height());
             }
             if (next_frame_id == (std::numeric_limits<std::uint64_t>::max)())
                 throw std::overflow_error("game frame identity exhausted");
